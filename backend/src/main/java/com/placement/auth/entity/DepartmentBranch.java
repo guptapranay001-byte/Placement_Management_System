@@ -3,26 +3,37 @@ package com.placement.auth.entity;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
- * Canonical JECRC Foundation department branch codes supported across auth and student profiles.
+ * Canonical JECRC Foundation department branch codes supported across auth, admin scope, and student profiles.
  */
 @Getter
 @RequiredArgsConstructor
 public enum DepartmentBranch {
-    IT("IT", "Information Technology"),
     CSE("CSE", "Computer Science & Engineering"),
-    AI("AI", "Artificial Intelligence"),
+    IT("IT", "Information Technology"),
+    CSAI("CSAI", "Computer Science & Artificial Intelligence"),
     ME("ME", "Mechanical Engineering"),
     CE("CE", "Civil Engineering"),
-    ECE("ECE", "Electronics & Communication Engineering"),
-    CSAI("CSAI", "Computer Science & Artificial Intelligence"),
-    EE("EE", "Electrical Engineering");
+    EE("EE", "Electrical Engineering"),
+    AIDS("AIDS", "Artificial Intelligence & Data Science"),
+    ECE("ECE", "Electronics & Communication Engineering");
 
     private final String code;
     private final String displayName;
+
+    /**
+     * Returns a comma-separated display string of all approved branch codes.
+     */
+    public static String allowedCodesDisplay() {
+        return Arrays.stream(values())
+                .map(DepartmentBranch::getCode)
+                .collect(Collectors.joining(", "));
+    }
 
     /**
      * Parses one of the approved JECRC Foundation branch tokens case-insensitively.

@@ -2,16 +2,21 @@ package com.placement.student;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.placement.auth.dto.LoginPortal;
 import com.placement.auth.dto.LoginRequest;
 import com.placement.auth.dto.RegisterRequest;
 import com.placement.auth.dto.VerifyEmailRequest;
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.repository.UserRepository;
 import com.placement.student.dto.*;
 import com.placement.student.entity.Gender;
 import com.placement.student.entity.PlacementStatus;
+import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
+import com.placement.student.repository.StudentRepository;
 import com.placement.support.CapturingTestMailSender;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,6 +58,9 @@ class StudentModuleIntegrationTest {
 
     @Autowired
     private CapturingTestMailSender capturingTestMailSender;
+
+    @Autowired
+    private StudentRepository studentRepository;
 
     @Test
     void fullStudentLifecycleAndAdminVerification_succeedsEndToEnd() throws Exception {
@@ -184,6 +192,330 @@ class StudentModuleIntegrationTest {
                         .content(objectMapper.writeValueAsString(updatedAcademic)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.verificationStatus").value("PENDING"));
+    }
+
+    @Test
+    void branchWiseStudentManagement_enforcesIsolationForBranchAdminsAndFullAccessForSuperAdmin() throws Exception {
+        // Seed SUPER_ADMIN, IT BRANCH_ADMIN, and CSE BRANCH_ADMIN
+        User superAdmin = saveUser("Chief TPO", "chief.tpo@jecrc.ac.in", UserRole.SUPER_ADMIN, null, null);
+        User itAdmin = saveUser("IT Coordinator", "it.coord@jecrc.ac.in", UserRole.BRANCH_ADMIN,
+                Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        User cseAdmin = saveUser("CSE Coordinator", "cse.coord@jecrc.ac.in", UserRole.BRANCH_ADMIN,
+                Institution.JECRC_FOUNDATION, DepartmentBranch.CSE);
+
+        // Seed IT and CSE STUDENT accounts + profiles
+        User itStudentUser1 = saveUser("Riya IT", "riya.it27@jecrc.ac.in", UserRole.STUDENT,
+                Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        User itStudentUser2 = saveUser("Aarav IT", "aarav.it27@jecrc.ac.in", UserRole.STUDENT,
+                Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        User unprofiledItUser = saveUser("Unprofiled IT", "new.it27@jecrc.ac.in", UserRole.STUDENT,
+                Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+
+        User cseStudentUser1 = saveUser("Karan CSE", "karan.cse27@jecrc.ac.in", UserRole.STUDENT,
+                Institution.JECRC_FOUNDATION, DepartmentBranch.CSE);
+        User unprofiledCseUser = saveUser("Unprofiled CSE", "new.cse27@jecrc.ac.in", UserRole.STUDENT,
+                Institution.JECRC_FOUNDATION, DepartmentBranch.CSE);
+
+        Student itStudent1 = saveStudentProfile(itStudentUser1, "IT", "23EJIT001", new BigDecimal("8.90"));
+        saveStudentProfile(itStudentUser2, "IT", "23EJIT002", new BigDecimal("8.10"));
+        Student cseStudent1 = saveStudentProfile(cseStudentUser1, "CSE", "23EJCSE001", new BigDecimal("9.20"));
+
+        String superToken = loginAdmin(superAdmin.getEmail(), "AdminPass@123");
+        String itToken = loginAdmin(itAdmin.getEmail(), "AdminPass@123");
+        String cseToken = loginAdmin(cseAdmin.getEmail(), "AdminPass@123");
+
+        // 1. SUPER_ADMIN lists all branches and filters cleanly; invalid branch returns 400
+        mockMvc.perform(get("/api/v1/students")
+                        .param("sort", "cgpa,desc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(3))
+                .andExpect(jsonPath("$.data.content[0].branch").value("CSE"));
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("branch", "it")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("branch", "BIOTECH")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isBadRequest());
+
+        // Valid sort passes, invalid or sensitive sort returns 400
+        mockMvc.perform(get("/api/v1/students")
+                        .param("sort", "updatedAt,desc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("sort", "[\"string\"]")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("sort", "user.password,asc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isBadRequest());
+
+        // 2. BRANCH_ADMIN automatically restricted to assigned branch; cross-branch query blocked (403)
+        mockMvc.perform(get("/api/v1/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2))
+                .andExpect(jsonPath("$.data.content[0].branch").value("IT"))
+                .andExpect(jsonPath("$.data.content[1].branch").value("IT"));
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("branch", "CSE")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("branch", "IT")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cseToken))
+                .andExpect(status().isForbidden());
+
+        // 3. BRANCH_ADMIN cannot read, edit, verify, or update placement status of another branch's student
+        mockMvc.perform(get("/api/v1/students/{id}", cseStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isForbidden());
+
+        StudentProfileRequest spoofUpdate = buildFullProfileRequest("23EJCSE001", new BigDecimal("9.50"));
+        spoofUpdate.getAcademicDetails().setBranch("IT");
+        mockMvc.perform(put("/api/v1/students/{id}", cseStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(spoofUpdate)))
+                .andExpect(status().isForbidden());
+
+        StudentVerificationRequest verifyReq = new StudentVerificationRequest();
+        verifyReq.setVerificationStatus(VerificationStatus.VERIFIED);
+        mockMvc.perform(patch("/api/v1/students/{id}/verification", cseStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(verifyReq)))
+                .andExpect(status().isForbidden());
+
+        StudentPlacementStatusRequest placementReq = new StudentPlacementStatusRequest();
+        placementReq.setPlacementStatus(PlacementStatus.PLACED);
+        mockMvc.perform(patch("/api/v1/students/{id}/placement-status", cseStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(placementReq)))
+                .andExpect(status().isForbidden());
+
+        // 4. BRANCH_ADMIN cannot create student profile for another branch's user even with spoofed branch
+        AdminCreateStudentRequest crossBranchCreate = new AdminCreateStudentRequest();
+        crossBranchCreate.setUserId(unprofiledCseUser.getId());
+        crossBranchCreate.setAcademicDetails(buildFullProfileRequest("23EJCSE002", new BigDecimal("8.70")).getAcademicDetails());
+        crossBranchCreate.getAcademicDetails().setBranch("IT");
+        mockMvc.perform(post("/api/v1/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(crossBranchCreate)))
+                .andExpect(status().isForbidden());
+
+        // 5. BRANCH_ADMIN manages own branch cleanly & authoritative branch cannot be spoofed
+        AdminCreateStudentRequest sameBranchCreate = new AdminCreateStudentRequest();
+        sameBranchCreate.setUserId(unprofiledItUser.getId());
+        sameBranchCreate.setAcademicDetails(buildFullProfileRequest("23EJIT003", new BigDecimal("8.40")).getAcademicDetails());
+        sameBranchCreate.getAcademicDetails().setCollegeName("Fake College");
+        sameBranchCreate.getAcademicDetails().setBranch("CSE");
+
+        mockMvc.perform(post("/api/v1/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(sameBranchCreate)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.academicDetails.collegeName").value("JECRC Foundation"))
+                .andExpect(jsonPath("$.data.academicDetails.branch").value("IT"));
+
+        mockMvc.perform(get("/api/v1/students/{id}", itStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.academicDetails.branch").value("IT"));
+
+        StudentProfileRequest ownBranchUpdate = buildFullProfileRequest("23EJIT001", new BigDecimal("9.05"));
+        ownBranchUpdate.getAcademicDetails().setBranch("ME"); // must be overwritten back to IT
+        mockMvc.perform(put("/api/v1/students/{id}", itStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(ownBranchUpdate)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.academicDetails.branch").value("IT"));
+
+        mockMvc.perform(patch("/api/v1/students/{id}/verification", itStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(verifyReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.verificationStatus").value("VERIFIED"));
+
+        mockMvc.perform(patch("/api/v1/students/{id}/placement-status", itStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(placementReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.placementStatus").value("PLACED"));
+
+        // 6. BRANCH_ADMIN cannot delete students; SUPER_ADMIN can
+        mockMvc.perform(delete("/api/v1/students/{id}", itStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isForbidden());
+
+        // 7. Reassigning BRANCH_ADMIN's DB branch immediately updates scope for same JWT
+        itAdmin.setBranch(DepartmentBranch.CSE);
+        userRepository.save(itAdmin);
+
+        mockMvc.perform(get("/api/v1/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].branch").value("CSE"));
+
+        mockMvc.perform(get("/api/v1/students/{id}", itStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/students/{id}", itStudent1.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void allEightBranches_enforceIndependentBranchAdminIsolationIncludingCseCsaiAndAids() throws Exception {
+        User superAdmin = saveUser("Chief TPO", "chief.eight@jecrc.ac.in", UserRole.SUPER_ADMIN, null, null);
+        String superToken = loginAdmin(superAdmin.getEmail(), "AdminPass@123");
+
+        java.util.Map<DepartmentBranch, String> branchAdminTokens = new java.util.EnumMap<>(DepartmentBranch.class);
+        java.util.Map<DepartmentBranch, Student> branchStudents = new java.util.EnumMap<>(DepartmentBranch.class);
+
+        int index = 1;
+        for (DepartmentBranch branch : DepartmentBranch.values()) {
+            User coord = saveUser(
+                    branch.getCode() + " Coordinator",
+                    "tpo." + branch.getCode().toLowerCase() + "@jecrc.ac.in",
+                    UserRole.BRANCH_ADMIN,
+                    Institution.JECRC_FOUNDATION,
+                    branch
+            );
+            branchAdminTokens.put(branch, loginAdmin(coord.getEmail(), "AdminPass@123"));
+
+            User studentUser = saveUser(
+                    "Student " + branch.getCode(),
+                    "student." + branch.getCode().toLowerCase() + "27@jecrc.ac.in",
+                    UserRole.STUDENT,
+                    Institution.JECRC_FOUNDATION,
+                    branch
+            );
+            Student student = saveStudentProfile(
+                    studentUser,
+                    branch.getCode(),
+                    "23EJC" + branch.getCode() + String.format("%03d", index++),
+                    new BigDecimal("8.50")
+            );
+            branchStudents.put(branch, student);
+        }
+
+        // SUPER_ADMIN sees all 8 distinct branches and rejects deprecated AI filter
+        mockMvc.perform(get("/api/v1/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(8));
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("branch", "AI")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isBadRequest());
+
+        // Each of the 8 Branch Admins sees only their assigned branch and gets 403 for all other 7 branches
+        for (DepartmentBranch ownBranch : DepartmentBranch.values()) {
+            String token = branchAdminTokens.get(ownBranch);
+            Student ownStudent = branchStudents.get(ownBranch);
+
+            mockMvc.perform(get("/api/v1/students")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.totalElements").value(1))
+                    .andExpect(jsonPath("$.data.content[0].branch").value(ownBranch.getCode()));
+
+            mockMvc.perform(get("/api/v1/students/{id}", ownStudent.getId())
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.academicDetails.branch").value(ownBranch.getCode()));
+
+            mockMvc.perform(get("/api/v1/students")
+                            .param("branch", "AI")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isForbidden());
+
+            for (DepartmentBranch otherBranch : DepartmentBranch.values()) {
+                if (otherBranch == ownBranch) {
+                    continue;
+                }
+                mockMvc.perform(get("/api/v1/students")
+                                .param("branch", otherBranch.getCode())
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                        .andExpect(status().isForbidden());
+
+                mockMvc.perform(get("/api/v1/students/{id}", branchStudents.get(otherBranch).getId())
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                        .andExpect(status().isForbidden());
+            }
+        }
+    }
+
+    private User saveUser(
+            String fullName,
+            String email,
+            UserRole role,
+            Institution institution,
+            DepartmentBranch branch
+    ) {
+        User u = new User();
+        u.setFullName(fullName);
+        u.setEmail(email);
+        u.setPassword(passwordEncoder.encode("AdminPass@123"));
+        u.setRole(role);
+        u.setInstitution(institution);
+        u.setBranch(branch);
+        u.setEnabled(true);
+        u.setEmailVerified(true);
+        return userRepository.save(u);
+    }
+
+    private Student saveStudentProfile(User user, String branch, String enrollment, BigDecimal cgpa) {
+        Student s = new Student();
+        s.setUser(user);
+        s.setCollegeName("JECRC Foundation");
+        s.setCourse("B.Tech");
+        s.setBranch(branch);
+        s.setEnrollmentNumber(enrollment);
+        s.setCurrentSemester(7);
+        s.setGraduationYear(2027);
+        s.setCgpa(cgpa);
+        s.setActiveBacklogs(0);
+        s.setTotalBacklogs(0);
+        s.setVerificationStatus(VerificationStatus.PENDING);
+        s.setPlacementStatus(PlacementStatus.UNPLACED);
+        s.setProfileCompletionPercentage(80);
+        return studentRepository.save(s);
+    }
+
+    private String loginAdmin(String email, String password) throws Exception {
+        LoginRequest req = new LoginRequest();
+        req.setEmail(email);
+        req.setPassword(password);
+        req.setExpectedPortal(LoginPortal.ADMIN);
+        MvcResult res = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString())
+                .path("data").path("accessToken").asText();
     }
 
     private StudentProfileRequest buildFullProfileRequest(String enrollment, BigDecimal cgpa) {

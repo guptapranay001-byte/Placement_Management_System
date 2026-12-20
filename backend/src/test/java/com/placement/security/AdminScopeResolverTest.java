@@ -49,6 +49,9 @@ class AdminScopeResolverTest {
         assertThat(scope.isBranchAdmin()).isFalse();
         assertThat(scope.assignedBranch()).isNull();
         assertThat(scope.allowedBranches()).containsExactlyInAnyOrder(DepartmentBranch.values());
+        assertThat(scope.allowedBranchCodes()).containsExactlyInAnyOrder(
+                "CSE", "IT", "CSAI", "ME", "CE", "EE", "AIDS", "ECE"
+        );
     }
 
     @Test
@@ -105,7 +108,7 @@ class AdminScopeResolverTest {
         assertThatThrownBy(() -> resolver.resolveCurrentAdmin())
                 .isInstanceOf(ForbiddenOperationException.class);
 
-        User branchAdmin = buildAdmin(7L, "ai@jecrc.ac.in", UserRole.BRANCH_ADMIN, DepartmentBranch.AI, true);
+        User branchAdmin = buildAdmin(7L, "aids@jecrc.ac.in", UserRole.BRANCH_ADMIN, DepartmentBranch.AIDS, true);
         UserPrincipal principal = UserPrincipal.from(branchAdmin);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities())

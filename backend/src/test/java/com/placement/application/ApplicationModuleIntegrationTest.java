@@ -109,7 +109,7 @@ class ApplicationModuleIntegrationTest {
         String studentBToken = registerAndExtractToken("Rohan Das", "rohan.p6.it27@jecrc.ac.in", UserRole.STUDENT);
         createStudentProfile(studentBToken, "23BCON952", new BigDecimal("6.10"));
 
-        String studentCToken = registerAndExtractToken("Kavya Nair", "kavya.p6.ai27@jecrc.ac.in", UserRole.STUDENT);
+        String studentCToken = registerAndExtractToken("Kavya Nair", "kavya.p6.aids27@jecrc.ac.in", UserRole.STUDENT);
         long studentCId = createStudentProfile(studentCToken, "23BCON953", new BigDecimal("8.40"));
         verifyStudentWithSkills(adminToken, studentCToken, studentCId, List.of("Java", "Spring Boot"));
 
@@ -393,7 +393,7 @@ class ApplicationModuleIntegrationTest {
         req.setCtcLpa(new BigDecimal("14.00"));
         req.setMinCgpa(new BigDecimal("7.50"));
         req.setMaxActiveBacklogs(0);
-        req.setEligibleBranches(List.of("CSE", "IT", "AI"));
+        req.setEligibleBranches(List.of("CSE", "IT", "AIDS"));
         req.setEligibleGraduationYears(List.of(2027));
         req.setRequiredSkills(List.of("Java"));
         req.setVacancies(5);

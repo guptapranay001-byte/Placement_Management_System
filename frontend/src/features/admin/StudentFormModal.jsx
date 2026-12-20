@@ -8,12 +8,18 @@ import {
   createEmptyProfileForm,
   mapProfileResponseToState,
 } from '../student/profileFormUtils';
-import { validateAdminUserId } from './adminUtils';
+import {
+  applyLockedAcademicValues,
+  resolveStudentAcademicLocks,
+  validateAdminUserId,
+} from './adminUtils';
 
 export function StudentFormModal({
   open,
   mode = 'create',
   initialStudent = null,
+  isBranchAdmin = false,
+  assignedBranch = '',
   loadingInitial = false,
   submitting = false,
   apiError = '',
@@ -22,6 +28,12 @@ export function StudentFormModal({
   onSubmit,
 }) {
   const isEdit = mode === 'edit';
+  const academicLocks = resolveStudentAcademicLocks({
+    isBranchAdmin,
+    branch: assignedBranch,
+    mode,
+    initialStudent,
+  });
 
   const [userId, setUserId] = useState('');
   const [form, setForm] = useState(() => createEmptyProfileForm());
@@ -34,19 +46,27 @@ export function StudentFormModal({
     if (!open) return;
     if (isEdit && initialStudent) {
       const mapped = mapProfileResponseToState(initialStudent);
-      setForm(mapped.form);
+      const nextAcademic = applyLockedAcademicValues(mapped.form.academicDetails, academicLocks);
+      setForm({
+        ...mapped.form,
+        academicDetails: nextAcademic,
+      });
       setSkillsText(mapped.skills.join(', '));
       setPreservedCerts(mapped.certifications);
       setUserId(initialStudent.userId ? String(initialStudent.userId) : '');
     } else {
+      const emptyForm = createEmptyProfileForm();
       setUserId('');
-      setForm(createEmptyProfileForm());
+      setForm({
+        ...emptyForm,
+        academicDetails: applyLockedAcademicValues(emptyForm.academicDetails, academicLocks),
+      });
       setSkillsText('');
       setPreservedCerts([]);
     }
     setClientErrors({});
     setFormError('');
-  }, [open, isEdit, initialStudent]);
+  }, [open, isEdit, initialStudent, academicLocks.isLocked, academicLocks.lockedInstitutionName, academicLocks.lockedBranch]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -64,6 +84,13 @@ export function StudentFormModal({
   const mergedErrors = { ...clientErrors, ...apiFieldErrors };
 
   const handleSectionChange = (section) => (field, value) => {
+    if (
+      academicLocks.isLocked &&
+      section === 'academicDetails' &&
+      (field === 'collegeName' || field === 'branch')
+    ) {
+      return;
+    }
     setForm((prev) => ({
       ...prev,
       [section]: {
@@ -90,7 +117,7 @@ export function StudentFormModal({
       if (userIdErr) localErrors.userId = userIdErr;
     }
 
-    const academic = form.academicDetails;
+    const academic = applyLockedAcademicValues(form.academicDetails, academicLocks);
     if (!academic.collegeName?.trim()) {
       localErrors['academicDetails.collegeName'] = 'College name is required';
     }
@@ -124,7 +151,14 @@ export function StudentFormModal({
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const payload = buildProfilePayload(form, skillsList, preservedCerts);
+    const payload = buildProfilePayload(
+      {
+        ...form,
+        academicDetails: academic,
+      },
+      skillsList,
+      preservedCerts
+    );
     if (!isEdit) {
       payload.userId = Number.parseInt(userId.trim(), 10);
     }
@@ -221,6 +255,18 @@ export function StudentFormModal({
                 onChange={handleSectionChange('academicDetails')}
                 fieldErrors={mergedErrors}
                 isVerified={false}
+                lockedInstitutionName={academicLocks.lockedInstitutionName}
+                lockedBranch={academicLocks.lockedBranch}
+                institutionLockNote={
+                  academicLocks.isLocked
+                    ? 'Branch Admin scope is restricted to JECRC Foundation.'
+                    : ''
+                }
+                branchLockNote={
+                  academicLocks.isLocked
+                    ? `Locked to your assigned department branch (${academicLocks.lockedBranch}); backend enforces authoritative User branch.`
+                    : ''
+                }
               />
 
               <PersonalContactSection

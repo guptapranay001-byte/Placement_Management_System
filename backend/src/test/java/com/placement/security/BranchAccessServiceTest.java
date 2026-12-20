@@ -51,6 +51,9 @@ class BranchAccessServiceTest {
     void resolveBranchFilter_blocksCrossBranchTamperingForBranchAdmin() {
         assertThat(branchAccessService.resolveBranchFilter(superScope, null)).isNull();
         assertThat(branchAccessService.resolveBranchFilter(superScope, " csai ")).isEqualTo("CSAI");
+        assertThat(branchAccessService.resolveBranchFilter(superScope, " aids ")).isEqualTo("AIDS");
+        assertThatThrownBy(() -> branchAccessService.resolveBranchFilter(superScope, "AI"))
+                .isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> branchAccessService.resolveBranchFilter(superScope, "BIOTECH"))
                 .isInstanceOf(BadRequestException.class);
 
@@ -62,6 +65,8 @@ class BranchAccessServiceTest {
                 .isInstanceOf(ForbiddenOperationException.class)
                 .hasMessageContaining("not authorized");
 
+        assertThatThrownBy(() -> branchAccessService.resolveBranchFilter(itScope, "AI"))
+                .isInstanceOf(ForbiddenOperationException.class);
         assertThatThrownBy(() -> branchAccessService.resolveBranchFilter(itScope, "UNKNOWN"))
                 .isInstanceOf(ForbiddenOperationException.class);
     }
@@ -80,7 +85,29 @@ class BranchAccessServiceTest {
         branchAccessService.assertCanAccessDriveBranches(itScope, List.of());
         branchAccessService.assertCanAccessDriveBranches(itScope, List.of("CSE", "it"));
 
-        assertThatThrownBy(() -> branchAccessService.assertCanAccessDriveBranches(itScope, List.of("CSE", "AI")))
+        assertThatThrownBy(() -> branchAccessService.assertCanAccessDriveBranches(itScope, List.of("CSE", "AIDS")))
                 .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void allEightBranches_enforceStrictIndependentScopeIsolation() {
+        assertThat(DepartmentBranch.values()).hasSize(8);
+
+        for (DepartmentBranch ownBranch : DepartmentBranch.values()) {
+            AdminScope scope = new AdminScope(100L, UserRole.BRANCH_ADMIN, ownBranch);
+            assertThat(branchAccessService.resolveBranchFilter(scope, null)).isEqualTo(ownBranch.getCode());
+            assertThat(branchAccessService.resolveBranchFilter(scope, ownBranch.getCode())).isEqualTo(ownBranch.getCode());
+            branchAccessService.assertCanAccessStudentBranch(scope, ownBranch.getCode());
+
+            for (DepartmentBranch otherBranch : DepartmentBranch.values()) {
+                if (otherBranch == ownBranch) {
+                    continue;
+                }
+                assertThatThrownBy(() -> branchAccessService.resolveBranchFilter(scope, otherBranch.getCode()))
+                        .isInstanceOf(ForbiddenOperationException.class);
+                assertThatThrownBy(() -> branchAccessService.assertCanAccessStudentBranch(scope, otherBranch.getCode()))
+                        .isInstanceOf(ForbiddenOperationException.class);
+            }
+        }
     }
 }

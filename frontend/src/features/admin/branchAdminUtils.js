@@ -1,12 +1,12 @@
 export const FOUNDATION_BRANCH_OPTIONS = Object.freeze([
-  { value: 'IT', label: 'IT — Information Technology' },
   { value: 'CSE', label: 'CSE — Computer Science & Engineering' },
-  { value: 'AI', label: 'AI — Artificial Intelligence' },
+  { value: 'IT', label: 'IT — Information Technology' },
+  { value: 'CSAI', label: 'CSAI — Computer Science & Artificial Intelligence' },
   { value: 'ME', label: 'ME — Mechanical Engineering' },
   { value: 'CE', label: 'CE — Civil Engineering' },
-  { value: 'ECE', label: 'ECE — Electronics & Communication Engineering' },
-  { value: 'CSAI', label: 'CSAI — Computer Science & Artificial Intelligence' },
   { value: 'EE', label: 'EE — Electrical Engineering' },
+  { value: 'AIDS', label: 'AIDS — Artificial Intelligence & Data Science' },
+  { value: 'ECE', label: 'ECE — Electronics & Communication Engineering' },
 ]);
 
 export const FOUNDATION_BRANCH_CODES = Object.freeze(

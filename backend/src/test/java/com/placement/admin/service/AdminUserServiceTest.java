@@ -172,6 +172,11 @@ class AdminUserServiceTest {
                 1L, null, "MECH", null, null, PageRequest.of(0, 10)))
                 .isInstanceOf(BadRequestException.class);
 
+        assertThatThrownBy(() -> adminUserService.listAdminUsers(
+                1L, null, "AI", null, null, PageRequest.of(0, 10)))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("AIDS");
+
         User itAdmin = buildUser(10L, "IT Admin", "it@jecrc.ac.in", UserRole.BRANCH_ADMIN, DepartmentBranch.IT, true);
         Pageable pageable = PageRequest.of(0, 10);
         when(userRepository.findAll(any(Specification.class), eq(pageable)))
@@ -255,9 +260,9 @@ class AdminUserServiceTest {
 
         // Different branch patch revokes tokens
         UpdateBranchAdminBranchRequest newBranch = new UpdateBranchAdminBranchRequest();
-        newBranch.setBranch(DepartmentBranch.AI);
+        newBranch.setBranch(DepartmentBranch.AIDS);
         AdminUserResponse reassigned = adminUserService.changeBranch(1L, 10L, newBranch);
-        assertThat(reassigned.getBranch()).isEqualTo(DepartmentBranch.AI);
+        assertThat(reassigned.getBranch()).isEqualTo(DepartmentBranch.AIDS);
         verify(refreshTokenService, times(2)).revokeAllUserTokens(10L);
     }
 

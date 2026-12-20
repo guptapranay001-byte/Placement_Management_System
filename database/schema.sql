@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
   password VARCHAR(255) NOT NULL,
   role ENUM('SUPER_ADMIN', 'BRANCH_ADMIN', 'COMPANY', 'STUDENT') NOT NULL,
   institution ENUM('JECRC_FOUNDATION', 'JECRC_UNIVERSITY') NULL,
-  branch ENUM('AI', 'CE', 'CSAI', 'CSE', 'ECE', 'EE', 'IT', 'ME') NULL,
+  branch ENUM('AIDS', 'CE', 'CSAI', 'CSE', 'ECE', 'EE', 'IT', 'ME') NULL,
   enabled BIT(1) NOT NULL DEFAULT b'1',
   email_verified BIT(1) NOT NULL DEFAULT b'1',
   email_verified_at DATETIME(6) NULL,

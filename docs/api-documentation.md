@@ -71,7 +71,7 @@ Error responses use `ApiErrorResponse`:
 
 #### 1. Create / Update Student Profile (`POST /api/v1/students/me`, `PUT /api/v1/students/me`, `PUT /api/v1/students/{studentId}`)
 
-> **Authoritative Institution & Branch Rule**: When the linked `User` has an institutional assignment (`institution`) or canonical department (`branch`: `IT`, `CSE`, `AI`, `ME`, `CE`, `ECE`, `CSAI`, `EE`), the backend silently overwrites `academicDetails.collegeName` and `academicDetails.branch` from the `User` record on both creation and updates. Client-submitted mismatches do not alter stored institution or branch values.
+> **Authoritative Institution & Branch Rule**: When the linked `User` has an institutional assignment (`institution`) or canonical department (`branch`: `CSE`, `IT`, `CSAI`, `ME`, `CE`, `EE`, `AIDS`, `ECE`), the backend silently overwrites `academicDetails.collegeName` and `academicDetails.branch` from the `User` record on both creation and updates. CSE AI specialisation students belong to `CSAI` (`.csaiYY@jecrc.ac.in`), while `AIDS` (`.aidsYY@jecrc.ac.in`) is a distinct branch and `.aiYY@jecrc.ac.in` is rejected. Client-submitted mismatches do not alter stored institution or branch values.
 
 Request body:
 ```json
@@ -1013,7 +1013,7 @@ All endpoints require `SUPER_ADMIN` role at both controller (`@PreAuthorize("has
 
 | Method | Endpoint | Required Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/admin/users/branch-admins` | `SUPER_ADMIN` | Create a verified `BRANCH_ADMIN` assigned to one of the 8 JECRC Foundation branches (`IT`, `CSE`, `AI`, `ME`, `CE`, `ECE`, `CSAI`, `EE`); forces `institution = JECRC_FOUNDATION` |
+| `POST` | `/api/v1/admin/users/branch-admins` | `SUPER_ADMIN` | Create a verified `BRANCH_ADMIN` assigned to one of the 8 JECRC Foundation branches (`CSE`, `IT`, `CSAI`, `ME`, `CE`, `EE`, `AIDS`, `ECE`); forces `institution = JECRC_FOUNDATION` |
 | `GET` | `/api/v1/admin/users` | `SUPER_ADMIN` | List admin accounts (`SUPER_ADMIN`, `BRANCH_ADMIN`) with pagination and optional `role`, `branch`, `enabled`, `search` filters |
 | `GET` | `/api/v1/admin/users/{userId}` | `SUPER_ADMIN` | Retrieve a single admin account (`404` for non-admin users; never exposes password hash) |
 | `PUT` | `/api/v1/admin/users/{userId}` | `SUPER_ADMIN` | Update a `BRANCH_ADMIN`'s `fullName`, normalized `email`, `branch`, and optional `password`; revokes active refresh tokens if email, branch, or password changes |

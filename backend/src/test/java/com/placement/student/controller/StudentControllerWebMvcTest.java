@@ -1,8 +1,10 @@
 package com.placement.student.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.common.exception.BadRequestException;
 import com.placement.common.response.PagedResponse;
 import com.placement.config.CorsConfig;
 import com.placement.config.CorsProperties;
@@ -10,14 +12,20 @@ import com.placement.config.SecurityConfig;
 import com.placement.security.*;
 import com.placement.student.dto.*;
 import com.placement.student.entity.PlacementStatus;
+import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
 import com.placement.student.service.StudentService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mapping.PropertyReferenceException;
+import org.springframework.data.util.TypeInformation;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -27,8 +35,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -142,7 +152,7 @@ class StudentControllerWebMvcTest {
                 .email("student@college.edu")
                 .enrollmentNumber("23BCON001")
                 .build();
-        when(studentService.listStudents(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(studentService.listStudents(eq(1L), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of(summary))));
 
         mockMvc.perform(get("/api/v1/students")
@@ -166,7 +176,7 @@ class StudentControllerWebMvcTest {
                         .content(objectMapper.writeValueAsString(verifyReq)))
                 .andExpect(status().isForbidden());
 
-        when(studentService.updateVerificationStatus(eq(1L), any(StudentVerificationRequest.class)))
+        when(studentService.updateVerificationStatus(eq(1L), eq(1L), any(StudentVerificationRequest.class)))
                 .thenReturn(StudentProfileResponse.builder()
                         .id(1L)
                         .verificationStatus(VerificationStatus.VERIFIED)
@@ -185,13 +195,120 @@ class StudentControllerWebMvcTest {
                 .andExpect(jsonPath("$.success").value(true));
     }
 
+    @Test
+    void branchAdmin_canInvokeScopedStudentEndpoints_andIsForbiddenFromDelete() throws Exception {
+        mockBearerAuth(2L, "branch.it@jecrc.ac.in", UserRole.BRANCH_ADMIN, DepartmentBranch.IT, "branch-token");
+
+        StudentSummaryResponse summary = StudentSummaryResponse.builder()
+                .id(1L)
+                .userId(10L)
+                .fullName("IT Student")
+                .email("it.student.it27@jecrc.ac.in")
+                .branch("IT")
+                .enrollmentNumber("23EJIT001")
+                .build();
+        when(studentService.listStudents(eq(2L), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(PagedResponse.from(new PageImpl<>(List.of(summary))));
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .param("sort", "updatedAt,desc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].branch").value("IT"));
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(studentService).listStudents(eq(2L), any(), any(), any(), any(), any(), any(), any(), pageableCaptor.capture());
+        Sort.Order order = pageableCaptor.getValue().getSort().getOrderFor("updatedAt");
+        assertThat(order).isNotNull();
+        assertThat(order.getDirection()).isEqualTo(Sort.Direction.DESC);
+
+        when(studentService.getStudentById(2L, 1L))
+                .thenReturn(StudentProfileResponse.builder().id(1L).build());
+        mockMvc.perform(get("/api/v1/students/1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk());
+
+        StudentVerificationRequest verifyReq = new StudentVerificationRequest();
+        verifyReq.setVerificationStatus(VerificationStatus.VERIFIED);
+        when(studentService.updateVerificationStatus(eq(2L), eq(1L), any(StudentVerificationRequest.class)))
+                .thenReturn(StudentProfileResponse.builder().id(1L).verificationStatus(VerificationStatus.VERIFIED).build());
+        mockMvc.perform(patch("/api/v1/students/1/verification")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(verifyReq)))
+                .andExpect(status().isOk());
+
+        StudentPlacementStatusRequest placementReq = new StudentPlacementStatusRequest();
+        placementReq.setPlacementStatus(PlacementStatus.PLACED);
+        when(studentService.updatePlacementStatus(eq(2L), eq(1L), any(StudentPlacementStatusRequest.class)))
+                .thenReturn(StudentProfileResponse.builder().id(1L).placementStatus(PlacementStatus.PLACED).build());
+        mockMvc.perform(patch("/api/v1/students/1/placement-status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(placementReq)))
+                .andExpect(status().isOk());
+
+        AdminCreateStudentRequest createReq = new AdminCreateStudentRequest();
+        createReq.setUserId(10L);
+        createReq.setAcademicDetails(buildMinimalValidRequest().getAcademicDetails());
+        when(studentService.createProfileByAdmin(eq(2L), any(AdminCreateStudentRequest.class)))
+                .thenReturn(StudentProfileResponse.builder().id(1L).build());
+        mockMvc.perform(post("/api/v1/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createReq)))
+                .andExpect(status().isCreated());
+
+        // BRANCH_ADMIN cannot delete student records
+        mockMvc.perform(delete("/api/v1/students/1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void listStudents_mapsInvalidSortAndPropertyReferenceExceptionToBadRequest() throws Exception {
+        mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, null, "admin-token");
+
+        when(studentService.listStudents(eq(1L), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new BadRequestException("Unsupported sort field '[\"string\"]'"));
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("sort", "[\"string\"]")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        when(studentService.listStudents(eq(1L), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new PropertyReferenceException("[\"string\"]", TypeInformation.of(Student.class), List.of()));
+
+        mockMvc.perform(get("/api/v1/students")
+                        .param("sort", "[\"string\"]")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Invalid sort property '[\"string\"]'"));
+    }
+
     private void mockBearerAuth(Long userId, String email, UserRole role, String token) {
+        mockBearerAuth(userId, email, role, null, token);
+    }
+
+    private void mockBearerAuth(
+            Long userId,
+            String email,
+            UserRole role,
+            DepartmentBranch branch,
+            String token
+    ) {
         User user = new User();
         user.setId(userId);
         user.setFullName(role.name() + " User");
         user.setEmail(email);
         user.setPassword("hashed");
         user.setRole(role);
+        user.setBranch(branch);
         user.setEnabled(true);
         UserPrincipal principal = UserPrincipal.from(user);
 

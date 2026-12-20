@@ -84,17 +84,19 @@ class AuthInstitutionalValidationWebMvcTest {
 
     @Test
     void registerStudent_rejectsInvalidFoundationBranchWithFieldValidationError() throws Exception {
-        RegisterRequest req = new RegisterRequest();
-        req.setFullName("Rohan Verma");
-        req.setEmail("rohan.civil27@jecrc.ac.in");
-        req.setPassword("StrongPass@123");
-        req.setRole(UserRole.STUDENT);
+        for (String email : new String[]{"rohan.civil27@jecrc.ac.in", "rohan.ai27@jecrc.ac.in"}) {
+            RegisterRequest req = new RegisterRequest();
+            req.setFullName("Rohan Verma");
+            req.setEmail(email);
+            req.setPassword("StrongPass@123");
+            req.setRole(UserRole.STUDENT);
 
-        mockMvc.perform(post("/api/v1/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(req)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.validationErrors.email").exists());
+            mockMvc.perform(post("/api/v1/auth/register")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.validationErrors.email").exists());
+        }
 
         verifyNoInteractions(authService);
     }

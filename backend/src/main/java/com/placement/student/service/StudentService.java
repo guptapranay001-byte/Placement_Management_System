@@ -10,6 +10,8 @@ import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
+import com.placement.security.AdminScope;
+import com.placement.security.BranchAccessService;
 import com.placement.student.dto.*;
 import com.placement.student.entity.AcademicRecord;
 import com.placement.student.entity.PlacementStatus;
@@ -20,6 +22,7 @@ import com.placement.student.repository.StudentSpecifications;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Business logic for student profile lifecycle, skills/certifications, completion tracking, and admin moderation.
@@ -35,10 +39,30 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class StudentService {
 
+    private static final Set<String> ALLOWED_SORT_PROPERTIES = Set.of(
+            "id",
+            "enrollmentNumber",
+            "collegeName",
+            "course",
+            "branch",
+            "currentSemester",
+            "graduationYear",
+            "cgpa",
+            "activeBacklogs",
+            "verificationStatus",
+            "placementStatus",
+            "profileCompletionPercentage",
+            "createdAt",
+            "updatedAt",
+            "user.fullName",
+            "user.email"
+    );
+
     private final StudentRepository studentRepository;
     private final UserAccountLookupService userAccountLookupService;
     private final ProfileCompletionCalculator completionCalculator;
     private final StudentMapper studentMapper;
+    private final BranchAccessService branchAccessService;
 
     @Transactional
     public StudentProfileResponse createOwnProfile(Long userId, StudentProfileRequest request) {
@@ -50,11 +74,17 @@ public class StudentService {
     }
 
     @Transactional
-    public StudentProfileResponse createProfileByAdmin(AdminCreateStudentRequest request) {
+    public StudentProfileResponse createProfileByAdmin(Long actingUserId, AdminCreateStudentRequest request) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         User user = userAccountLookupService.getRequiredUser(request.getUserId());
         if (user.getRole() != UserRole.STUDENT) {
             throw new BadRequestException("Student profile can only be linked to a user with STUDENT role");
         }
+        DepartmentBranch targetBranch = resolveAuthoritativeBranch(user);
+        branchAccessService.assertCanAccessStudentBranch(
+                scope,
+                targetBranch != null ? targetBranch.getCode() : null
+        );
         return createProfileForUser(user, request);
     }
 
@@ -113,6 +143,7 @@ public class StudentService {
 
     @Transactional(readOnly = true)
     public PagedResponse<StudentSummaryResponse> listStudents(
+            Long actingUserId,
             String branch,
             Integer graduationYear,
             BigDecimal minCgpa,
@@ -122,8 +153,12 @@ public class StudentService {
             String search,
             Pageable pageable
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
+        validateSort(pageable);
+
         Specification<Student> spec = StudentSpecifications.filterBy(
-                branch, graduationYear, minCgpa, maxBacklogs, verificationStatus, placementStatus, search
+                effectiveBranch, graduationYear, minCgpa, maxBacklogs, verificationStatus, placementStatus, search
         );
         Page<StudentSummaryResponse> page = studentRepository.findAll(spec, pageable)
                 .map(studentMapper::toSummaryResponse);
@@ -131,14 +166,23 @@ public class StudentService {
     }
 
     @Transactional(readOnly = true)
-    public StudentProfileResponse getStudentById(Long studentId) {
+    public StudentProfileResponse getStudentById(Long actingUserId, Long studentId) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Student student = findDetailedStudentById(studentId);
+        assertCanAccessStudent(scope, student);
         return studentMapper.toProfileResponse(student);
     }
 
     @Transactional
-    public StudentProfileResponse updateStudentByAdmin(Long studentId, StudentProfileRequest request) {
+    public StudentProfileResponse updateStudentByAdmin(
+            Long actingUserId,
+            Long studentId,
+            StudentProfileRequest request
+    ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Student student = findDetailedStudentById(studentId);
+        assertCanAccessStudent(scope, student);
+
         String enrollmentNumber = normalizeEnrollment(request.getAcademicDetails().getEnrollmentNumber());
         if (studentRepository.existsByEnrollmentNumberIgnoreCaseAndIdNot(enrollmentNumber, student.getId())) {
             throw new DuplicateResourceException("Enrollment number is already registered to another student");
@@ -147,14 +191,22 @@ public class StudentService {
         studentMapper.applyProfileRequest(student, request);
         applyAuthoritativeInstitutionCollegeName(student, student.getUser());
         applyAuthoritativeUserBranch(student, student.getUser());
+        branchAccessService.assertCanAccessStudentBranch(scope, student.getBranch());
         updateCompletionScore(student);
         Student saved = studentRepository.save(student);
         return studentMapper.toProfileResponse(saved);
     }
 
     @Transactional
-    public StudentProfileResponse updateVerificationStatus(Long studentId, StudentVerificationRequest request) {
+    public StudentProfileResponse updateVerificationStatus(
+            Long actingUserId,
+            Long studentId,
+            StudentVerificationRequest request
+    ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Student student = findDetailedStudentById(studentId);
+        assertCanAccessStudent(scope, student);
+
         String remarks = request.getVerificationRemarks() == null ? null : request.getVerificationRemarks().trim();
         if (request.getVerificationStatus() == VerificationStatus.REJECTED && (remarks == null || remarks.isBlank())) {
             throw new BadRequestException("Verification remarks are required when rejecting a student profile");
@@ -167,15 +219,23 @@ public class StudentService {
     }
 
     @Transactional
-    public StudentProfileResponse updatePlacementStatus(Long studentId, StudentPlacementStatusRequest request) {
+    public StudentProfileResponse updatePlacementStatus(
+            Long actingUserId,
+            Long studentId,
+            StudentPlacementStatusRequest request
+    ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Student student = findDetailedStudentById(studentId);
+        assertCanAccessStudent(scope, student);
+
         student.setPlacementStatus(request.getPlacementStatus());
         Student saved = studentRepository.save(student);
         return studentMapper.toProfileResponse(saved);
     }
 
     @Transactional
-    public void deleteStudent(Long studentId) {
+    public void deleteStudent(Long actingUserId, Long studentId) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student profile not found with id: " + studentId));
         studentRepository.delete(student);
@@ -306,5 +366,31 @@ public class StudentService {
 
     private String normalizeEnrollment(String enrollmentNumber) {
         return enrollmentNumber == null ? "" : enrollmentNumber.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private void assertCanAccessStudent(AdminScope scope, Student student) {
+        if (scope.isSuperAdmin()) {
+            return;
+        }
+        DepartmentBranch authoritativeUserBranch = resolveAuthoritativeBranch(student.getUser());
+        String effectiveBranch = authoritativeUserBranch != null
+                ? authoritativeUserBranch.getCode()
+                : student.getBranch();
+        branchAccessService.assertCanAccessStudentBranch(scope, effectiveBranch);
+    }
+
+    private void validateSort(Pageable pageable) {
+        if (pageable == null || pageable.getSort().isUnsorted()) {
+            return;
+        }
+        for (Sort.Order order : pageable.getSort()) {
+            String property = order.getProperty();
+            if (!ALLOWED_SORT_PROPERTIES.contains(property)) {
+                throw new BadRequestException(
+                        "Unsupported sort field '" + property
+                                + "'. Allowed fields: id, enrollmentNumber, collegeName, course, branch, currentSemester, graduationYear, cgpa, activeBacklogs, verificationStatus, placementStatus, profileCompletionPercentage, createdAt, updatedAt, user.fullName, user.email"
+                );
+            }
+        }
     }
 }

@@ -9,6 +9,9 @@ import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.student.dto.*;
 import com.placement.student.entity.*;
 import com.placement.student.repository.StudentRepository;
@@ -18,6 +21,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -38,18 +46,28 @@ class StudentServiceTest {
     @Mock
     private UserAccountLookupService userAccountLookupService;
 
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
+
+    private BranchAccessService branchAccessService;
     private ProfileCompletionCalculator completionCalculator;
     private StudentMapper studentMapper;
     private StudentService studentService;
     private User studentUser;
+    private AdminScope superScope;
+    private AdminScope itBranchScope;
 
     @BeforeEach
     void setUp() {
+        branchAccessService = new BranchAccessService(adminScopeResolver);
         completionCalculator = new ProfileCompletionCalculator();
         studentMapper = new StudentMapper(completionCalculator);
         studentService = new StudentService(
-                studentRepository, userAccountLookupService, completionCalculator, studentMapper
+                studentRepository, userAccountLookupService, completionCalculator, studentMapper, branchAccessService
         );
+
+        superScope = new AdminScope(1L, UserRole.SUPER_ADMIN, null);
+        itBranchScope = new AdminScope(2L, UserRole.BRANCH_ADMIN, DepartmentBranch.IT);
 
         studentUser = new User();
         studentUser.setId(11L);
@@ -172,6 +190,8 @@ class StudentServiceTest {
 
     @Test
     void updateVerificationStatus_requiresRemarksWhenRejected() {
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+
         Student existing = new Student();
         existing.setId(55L);
         existing.setUser(studentUser);
@@ -181,13 +201,15 @@ class StudentServiceTest {
         rejectWithoutRemarks.setVerificationStatus(VerificationStatus.REJECTED);
         rejectWithoutRemarks.setVerificationRemarks("   ");
 
-        assertThatThrownBy(() -> studentService.updateVerificationStatus(55L, rejectWithoutRemarks))
+        assertThatThrownBy(() -> studentService.updateVerificationStatus(1L, 55L, rejectWithoutRemarks))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("remarks");
     }
 
     @Test
     void createProfileByAdmin_rejectsNonStudentTargetUser() {
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+
         User companyUser = new User();
         companyUser.setId(99L);
         companyUser.setRole(UserRole.COMPANY);
@@ -198,15 +220,16 @@ class StudentServiceTest {
 
         when(userAccountLookupService.getRequiredUser(99L)).thenReturn(companyUser);
 
-        assertThatThrownBy(() -> studentService.createProfileByAdmin(adminReq))
+        assertThatThrownBy(() -> studentService.createProfileByAdmin(1L, adminReq))
                 .isInstanceOf(BadRequestException.class);
     }
 
     @Test
     void deleteStudent_throwsWhenNotFound() {
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
         when(studentRepository.findById(404L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> studentService.deleteStudent(404L))
+        assertThatThrownBy(() -> studentService.deleteStudent(1L, 404L))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 
@@ -253,6 +276,118 @@ class StudentServiceTest {
         assertThat(updated.getAcademicDetails().getCollegeName()).isEqualTo("JECRC Foundation");
         assertThat(updated.getAcademicDetails().getBranch()).isEqualTo("IT");
         assertThat(updated.getVerificationStatus()).isEqualTo(VerificationStatus.VERIFIED);
+    }
+
+    @Test
+    void listStudents_enforcesSuperAdminBranchValidationAndBranchAdminIsolation() {
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(adminScopeResolver.resolveForUser(2L)).thenReturn(itBranchScope);
+
+        Pageable validPageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "updatedAt"));
+        when(studentRepository.findAll(any(Specification.class), eq(validPageable)))
+                .thenReturn(new PageImpl<>(List.of(), validPageable, 0));
+
+        // SUPER_ADMIN succeeds with null (all 8 branches) and valid Foundation branch
+        studentService.listStudents(1L, null, null, null, null, null, null, null, validPageable);
+        studentService.listStudents(1L, "cse", null, null, null, null, null, null, validPageable);
+
+        // Unsupported branch rejected with 400
+        assertThatThrownBy(() -> studentService.listStudents(
+                1L, "BIOTECH", null, null, null, null, null, null, validPageable))
+                .isInstanceOf(BadRequestException.class);
+
+        // BRANCH_ADMIN succeeds when omitting branch or specifying own branch
+        studentService.listStudents(2L, null, null, null, null, null, null, null, validPageable);
+        studentService.listStudents(2L, "it", null, null, null, null, null, null, validPageable);
+
+        // BRANCH_ADMIN rejected with 403 on cross-branch or invalid query param
+        assertThatThrownBy(() -> studentService.listStudents(
+                2L, "CSE", null, null, null, null, null, null, validPageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> studentService.listStudents(
+                2L, "BIOTECH", null, null, null, null, null, null, validPageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void listStudents_rejectsInvalidAndSensitiveSortFields() {
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+
+        Pageable invalidSwaggerSort = PageRequest.of(0, 1, Sort.by("[\"string\"]"));
+        assertThatThrownBy(() -> studentService.listStudents(
+                1L, null, null, null, null, null, null, null, invalidSwaggerSort))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Unsupported sort field");
+
+        Pageable passwordSort = PageRequest.of(0, 10, Sort.by("user.password"));
+        assertThatThrownBy(() -> studentService.listStudents(
+                1L, null, null, null, null, null, null, null, passwordSort))
+                .isInstanceOf(BadRequestException.class);
+
+        verify(studentRepository, never()).findAll(any(Specification.class), any(Pageable.class));
+    }
+
+    @Test
+    void branchAdmin_cannotReadCreateModifyOrDeleteStudentsOutsideAssignedBranch() {
+        when(adminScopeResolver.resolveForUser(2L)).thenReturn(itBranchScope);
+
+        User cseUser = new User();
+        cseUser.setId(88L);
+        cseUser.setFullName("CSE Student");
+        cseUser.setEmail("student.cse27@jecrc.ac.in");
+        cseUser.setRole(UserRole.STUDENT);
+        cseUser.setInstitution(Institution.JECRC_FOUNDATION);
+        cseUser.setBranch(DepartmentBranch.CSE);
+        cseUser.setEnabled(true);
+
+        Student cseStudent = new Student();
+        cseStudent.setId(201L);
+        cseStudent.setUser(cseUser);
+        cseStudent.setCollegeName("JECRC Foundation");
+        cseStudent.setBranch("CSE");
+        cseStudent.setCourse("B.Tech");
+        cseStudent.setEnrollmentNumber("23EJCSE001");
+        cseStudent.setCurrentSemester(7);
+        cseStudent.setGraduationYear(2027);
+        cseStudent.setCgpa(new BigDecimal("8.40"));
+        cseStudent.setVerificationStatus(VerificationStatus.PENDING);
+        cseStudent.setPlacementStatus(PlacementStatus.UNPLACED);
+
+        when(studentRepository.findDetailedById(201L)).thenReturn(Optional.of(cseStudent));
+
+        assertThatThrownBy(() -> studentService.getStudentById(2L, 201L))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        StudentProfileRequest updateReq = buildValidProfileRequest();
+        updateReq.getAcademicDetails().setBranch("IT"); // spoofed attempt
+        assertThatThrownBy(() -> studentService.updateStudentByAdmin(2L, 201L, updateReq))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        StudentVerificationRequest verifyReq = new StudentVerificationRequest();
+        verifyReq.setVerificationStatus(VerificationStatus.VERIFIED);
+        assertThatThrownBy(() -> studentService.updateVerificationStatus(2L, 201L, verifyReq))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        StudentPlacementStatusRequest placementReq = new StudentPlacementStatusRequest();
+        placementReq.setPlacementStatus(PlacementStatus.PLACED);
+        assertThatThrownBy(() -> studentService.updatePlacementStatus(2L, 201L, placementReq))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        // Creating profile for a CSE student userId with spoofed branch=IT must fail 403
+        AdminCreateStudentRequest adminCreate = new AdminCreateStudentRequest();
+        adminCreate.setUserId(88L);
+        adminCreate.setAcademicDetails(buildValidProfileRequest().getAcademicDetails());
+        adminCreate.getAcademicDetails().setBranch("IT");
+        when(userAccountLookupService.getRequiredUser(88L)).thenReturn(cseUser);
+        assertThatThrownBy(() -> studentService.createProfileByAdmin(2L, adminCreate))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        // BRANCH_ADMIN cannot delete students
+        assertThatThrownBy(() -> studentService.deleteStudent(2L, 201L))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        verify(studentRepository, never()).save(any());
+        verify(studentRepository, never()).delete(any(Student.class));
     }
 
     private StudentProfileRequest buildValidProfileRequest() {

@@ -8,6 +8,8 @@ export function AcademicDetailsSection({
   isVerified,
   lockedInstitutionName = '',
   lockedBranch = '',
+  institutionLockNote = '',
+  branchLockNote = '',
 }) {
   const err = (field) => fieldErrors[`academicDetails.${field}`];
   const isInstitutionLocked = Boolean(lockedInstitutionName);
@@ -64,7 +66,8 @@ export function AcademicDetailsSection({
           />
           {isInstitutionLocked && (
             <p className="mt-1 text-xs text-slate-500">
-              Automatically linked from your {lockedInstitutionName} registration email.
+              {institutionLockNote ||
+                `Automatically linked from your ${lockedInstitutionName} registration email.`}
             </p>
           )}
           {err('collegeName') && (
@@ -117,7 +120,8 @@ export function AcademicDetailsSection({
           />
           {isBranchLocked && (
             <p className="mt-1 text-xs text-slate-500">
-              Automatically assigned from your JECRC Foundation email ({lockedBranch}).
+              {branchLockNote ||
+                `Automatically assigned from your JECRC Foundation email (${lockedBranch}).`}
             </p>
           )}
           {err('branch') && <p className="mt-1 text-xs text-red-600">{err('branch')}</p>}

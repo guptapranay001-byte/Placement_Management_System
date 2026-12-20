@@ -120,7 +120,7 @@ public class AdminUserService {
             parsedBranch = DepartmentBranch.fromCode(branch)
                     .orElseThrow(() -> new BadRequestException(
                             "Unsupported branch code '" + branch.trim()
-                                    + "'. Allowed branches: IT, CSE, AI, ME, CE, ECE, CSAI, EE"
+                                    + "'. Allowed branches: " + DepartmentBranch.allowedCodesDisplay()
                     ));
         }
 

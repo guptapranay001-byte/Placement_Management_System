@@ -133,6 +133,12 @@ class AdminUserControllerWebMvcTest {
                         .content("{\"fullName\":\"Dr. A\",\"email\":\"a@jecrc.ac.in\",\"password\":\"StrongPass@123\",\"branch\":\"BIOTECH\"}"))
                 .andExpect(status().isBadRequest());
 
+        mockMvc.perform(post("/api/v1/admin/users/branch-admins")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer super-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Dr. B\",\"email\":\"b@jecrc.ac.in\",\"password\":\"StrongPass@123\",\"branch\":\"AI\"}"))
+                .andExpect(status().isBadRequest());
+
         AdminUserResponse sample = AdminUserResponse.builder()
                 .id(15L)
                 .fullName("Dr. Meera Nair")

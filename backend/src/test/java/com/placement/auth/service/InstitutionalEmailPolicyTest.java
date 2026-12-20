@@ -21,7 +21,8 @@ class InstitutionalEmailPolicyTest {
             "student.cse27@jecrc.ac.in, CSE",
             "student.ee27@jecrc.ac.in, EE",
             "a.b.c.csai26@jecrc.ac.in, CSAI",
-            "student.ai27@jecrc.ac.in, AI",
+            "student.aids27@jecrc.ac.in, AIDS",
+            "Riya.AIDS27@JECRC.AC.IN, AIDS",
             "student.me25@jecrc.ac.in, ME",
             "student.ce28@jecrc.ac.in, CE",
             "student.ece27@jecrc.ac.in, ECE",
@@ -40,6 +41,8 @@ class InstitutionalEmailPolicyTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
+            "student.ai27@jecrc.ac.in",
+            "pranay.AI27@JECRC.AC.IN",
             "student.bca27@jecrc.ac.in",
             "student.civil27@jecrc.ac.in",
             "student.it@jecrc.ac.in",
@@ -105,5 +108,25 @@ class InstitutionalEmailPolicyTest {
                 .isNull();
         assertThat(InstitutionalEmailPolicy.resolveAndValidate(UserRole.BRANCH_ADMIN, "it.admin@college.edu"))
                 .isNull();
+    }
+
+    @Test
+    void officialBranchCatalog_containsExactEightBranchesWithoutIndependentAi() {
+        assertThat(DepartmentBranch.values())
+                .containsExactlyInAnyOrder(
+                        DepartmentBranch.CSE,
+                        DepartmentBranch.IT,
+                        DepartmentBranch.CSAI,
+                        DepartmentBranch.ME,
+                        DepartmentBranch.CE,
+                        DepartmentBranch.EE,
+                        DepartmentBranch.AIDS,
+                        DepartmentBranch.ECE
+                );
+        assertThat(DepartmentBranch.fromCode("AI")).isEmpty();
+        assertThat(DepartmentBranch.fromCode("aids")).contains(DepartmentBranch.AIDS);
+        assertThat(DepartmentBranch.fromCode("csai")).contains(DepartmentBranch.CSAI);
+        assertThat(DepartmentBranch.CSE).isNotEqualTo(DepartmentBranch.CSAI);
+        assertThat(DepartmentBranch.CSAI).isNotEqualTo(DepartmentBranch.AIDS);
     }
 }

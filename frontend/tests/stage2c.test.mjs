@@ -20,6 +20,10 @@ import {
   validateBranchAdminForm,
 } from '../src/features/admin/branchAdminUtils.js';
 import {
+  ALLOWED_FOUNDATION_BRANCHES,
+  evaluateStudentInstitutionalEmail,
+} from '../src/features/auth/institutionalEmailUtils.js';
+import {
   RECIPIENT_ROLE_OPTIONS,
   getNotificationCenterPath,
 } from '../src/features/notification/notificationUtils.js';
@@ -66,20 +70,33 @@ test('formatUserRoleLabel displays SUPER_ADMIN and BRANCH_ADMIN with department 
 });
 
 test('branchAdminUtils enforces the 8 approved JECRC Foundation branches and validation rules', () => {
-  assert.deepEqual(FOUNDATION_BRANCH_CODES, ['IT', 'CSE', 'AI', 'ME', 'CE', 'ECE', 'CSAI', 'EE']);
+  assert.deepEqual(FOUNDATION_BRANCH_CODES, ['CSE', 'IT', 'CSAI', 'ME', 'CE', 'EE', 'AIDS', 'ECE']);
   assert.equal(FOUNDATION_BRANCH_OPTIONS.length, 8);
+  assert.equal(FOUNDATION_BRANCH_CODES.includes('AI'), false);
   assert.match(getBranchLabel('IT'), /Information Technology/);
+  assert.match(getBranchLabel('AIDS'), /Artificial Intelligence & Data Science/);
 
   const validCreate = validateBranchAdminForm(
     {
       fullName: 'Dr. Meera Nair',
-      email: 'meera.it@jecrc.ac.in',
+      email: 'meera.aids@jecrc.ac.in',
       password: 'BranchPass@123',
-      branch: 'IT',
+      branch: 'AIDS',
     },
     'create'
   );
   assert.deepEqual(validCreate, {});
+
+  const rejectedAiCreate = validateBranchAdminForm(
+    {
+      fullName: 'Dr. Old Branch',
+      email: 'old.ai@jecrc.ac.in',
+      password: 'BranchPass@123',
+      branch: 'AI',
+    },
+    'create'
+  );
+  assert.ok(rejectedAiCreate.branch);
 
   const invalidCreate = validateBranchAdminForm(
     {
@@ -117,6 +134,24 @@ test('branchAdminUtils enforces the 8 approved JECRC Foundation branches and val
     'edit'
   );
   assert.ok(invalidEditShortPwd.password);
+});
+
+test('institutionalEmailUtils maps all 8 approved branches cleanly, keeps CSE/CSAI/AIDS distinct, and rejects AI', () => {
+  assert.deepEqual(ALLOWED_FOUNDATION_BRANCHES, ['CSE', 'IT', 'CSAI', 'ME', 'CE', 'EE', 'AIDS', 'ECE']);
+  assert.equal(ALLOWED_FOUNDATION_BRANCHES.includes('AI'), false);
+
+  for (const branch of ALLOWED_FOUNDATION_BRANCHES) {
+    const email = `student.test.${branch.toLowerCase()}27@jecrc.ac.in`;
+    const result = evaluateStudentInstitutionalEmail(email);
+    assert.equal(result.valid, true, `Expected ${email} to validate`);
+    assert.equal(result.institution, 'JECRC_FOUNDATION');
+    assert.equal(result.branch, branch);
+  }
+
+  const aiResult = evaluateStudentInstitutionalEmail('student.ai27@jecrc.ac.in');
+  assert.equal(aiResult.valid, false);
+  assert.equal(aiResult.branch, null);
+  assert.match(aiResult.error, /AIDS/);
 });
 
 test('notificationUtils routes both admin roles to /admin/notifications and splits role targets', () => {

@@ -24,6 +24,7 @@ export function StudentDetailsModal({
   loading,
   error,
   student,
+  canDelete = false,
   busyAction = '',
   moderationError = '',
   onClose,
@@ -346,15 +347,17 @@ export function StudentDetailsModal({
                     <Edit3 className="h-3.5 w-3.5" />
                     Edit Student
                   </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => onRequestDelete?.(student)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete Record
-                  </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => onRequestDelete?.(student)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete Record
+                    </button>
+                  )}
                 </>
               )}
             </div>

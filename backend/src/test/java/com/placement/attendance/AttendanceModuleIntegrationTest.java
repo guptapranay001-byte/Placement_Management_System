@@ -140,7 +140,7 @@ class AttendanceModuleIntegrationTest {
 
         String s1Token = registerAndExtractToken("Student A", "sa.att.cse27@jecrc.ac.in", UserRole.STUDENT);
         String s2Token = registerAndExtractToken("Student B", "sb.att.it27@jecrc.ac.in", UserRole.STUDENT);
-        String s3Token = registerAndExtractToken("Student C", "sc.att.ai27@jecrc.ac.in", UserRole.STUDENT);
+        String s3Token = registerAndExtractToken("Student C", "sc.att.aids27@jecrc.ac.in", UserRole.STUDENT);
         setupVerifiedStudent(adminToken, s1Token, "23BCON501");
         setupVerifiedStudent(adminToken, s2Token, "23BCON502");
         setupVerifiedStudent(adminToken, s3Token, "23BCON503");
@@ -397,7 +397,7 @@ class AttendanceModuleIntegrationTest {
         req.setCtcLpa(new BigDecimal("18.00"));
         req.setMinCgpa(new BigDecimal("7.50"));
         req.setMaxActiveBacklogs(0);
-        req.setEligibleBranches(List.of("CSE", "IT", "AI"));
+        req.setEligibleBranches(List.of("CSE", "IT", "AIDS"));
         req.setEligibleGraduationYears(List.of(2027));
         req.setRequiredSkills(List.of("Java"));
         req.setVacancies(5);

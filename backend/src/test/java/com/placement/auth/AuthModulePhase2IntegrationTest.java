@@ -241,6 +241,7 @@ class AuthModulePhase2IntegrationTest {
         String[] invalidEmails = {
                 "student@gmail.com",
                 "student@yahoo.com",
+                "student.ai27@jecrc.ac.in",
                 "student.civil27@jecrc.ac.in",
                 "student.it@jecrc.ac.in",
                 "student.it2027@jecrc.ac.in",
@@ -262,6 +263,25 @@ class AuthModulePhase2IntegrationTest {
         }
 
         assertThat(userRepository.count()).isZero();
+
+        // Verify .csaiYY and .aidsYY resolve independently to CSAI and AIDS
+        for (String[] pair : new String[][]{
+                {"a.b.c.csai27@jecrc.ac.in", "CSAI"},
+                {"a.b.c.aids27@jecrc.ac.in", "AIDS"}
+        }) {
+            RegisterRequest validReq = new RegisterRequest();
+            validReq.setFullName("Branch Student");
+            validReq.setEmail(pair[0]);
+            validReq.setPassword("StudentPass@123");
+            validReq.setRole(UserRole.STUDENT);
+
+            mockMvc.perform(post("/api/v1/auth/register")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(validReq)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.user.institution").value("JECRC_FOUNDATION"))
+                    .andExpect(jsonPath("$.data.user.branch").value(pair[1]));
+        }
     }
 
     @Test
@@ -313,7 +333,15 @@ class AuthModulePhase2IntegrationTest {
         academic.setTotalBacklogs(0);
         adminReq.setAcademicDetails(academic);
 
-        StudentProfileResponse adminCreated = studentService.createProfileByAdmin(adminReq);
+        User superAdmin = new User();
+        superAdmin.setFullName("Phase 2 Super Admin");
+        superAdmin.setEmail("superadmin.phase2@jecrc.ac.in");
+        superAdmin.setPassword(passwordEncoder.encode("SuperPass@123"));
+        superAdmin.setRole(UserRole.SUPER_ADMIN);
+        superAdmin.setEnabled(true);
+        User savedSuperAdmin = userRepository.save(superAdmin);
+
+        StudentProfileResponse adminCreated = studentService.createProfileByAdmin(savedSuperAdmin.getId(), adminReq);
         assertThat(adminCreated.getAcademicDetails().getCollegeName()).isEqualTo("Legacy Partner Institute");
     }
 

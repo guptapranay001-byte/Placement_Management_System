@@ -656,13 +656,23 @@ function BranchAdminOverview({ user, assignedBranch }) {
             </p>
           </div>
 
-          <Link
-            to="/admin/notifications"
-            className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-800"
-          >
-            <Bell className="h-4 w-4" />
-            View Notifications
-          </Link>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              to="/admin/students"
+              className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-800"
+            >
+              <Users className="h-4 w-4" />
+              Manage Students
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            <Link
+              to="/admin/notifications"
+              className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Bell className="h-4 w-4" />
+              View Notifications
+            </Link>
+          </div>
         </div>
       </section>
 
@@ -677,6 +687,12 @@ function BranchAdminOverview({ user, assignedBranch }) {
             Role: <strong className="text-slate-800">BRANCH_ADMIN</strong> · Institution:{' '}
             <strong className="text-slate-800">JECRC Foundation</strong>
           </p>
+          <Link
+            to="/admin/students"
+            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+          >
+            Manage {assignedBranch || 'Department'} Students <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </div>
 
         <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-5 shadow-sm">
@@ -685,12 +701,11 @@ function BranchAdminOverview({ user, assignedBranch }) {
             Cross-Branch Protection Active
           </div>
           <p className="mt-2 text-sm font-semibold text-slate-900">
-            Un-scoped administrative modules remain restricted
+            Other administrative modules remain restricted
           </p>
           <p className="mt-1 text-xs leading-relaxed text-slate-700">
-            Department-scoped student management, drive filtering, attendance, and branch KPIs are
-            scheduled for Phase 3. System-wide Super Admin endpoints are intentionally blocked for
-            branch-level accounts.
+            Student management is scoped exclusively to your assigned department branch, while
+            student deletion and un-scoped Super Admin modules remain protected.
           </p>
         </div>
       </section>

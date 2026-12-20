@@ -12,15 +12,23 @@ import {
   Trash2,
   AlertTriangle,
   CheckCircle2,
+  Lock,
 } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
 import { studentService } from '../../services/studentService';
 import { parseApiError } from '../../utils/apiError';
+import { canDeleteStudentsRole } from '../../utils/roleRoutes';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import {
   PLACEMENT_STATUS_OPTIONS,
   VERIFICATION_STATUS_OPTIONS,
+  buildStudentListParams,
 } from '../../features/admin/adminUtils';
+import {
+  FOUNDATION_BRANCH_OPTIONS,
+  getBranchLabel,
+} from '../../features/admin/branchAdminUtils';
 import { StudentFormModal } from '../../features/admin/StudentFormModal';
 import { StudentDetailsModal } from '../../features/admin/StudentDetailsModal';
 
@@ -37,6 +45,9 @@ const INITIAL_FILTERS = {
 };
 
 export default function ManageStudents() {
+  const { role, isBranchAdmin, branch } = useAuth();
+  const canDeleteStudents = canDeleteStudentsRole(role);
+
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState(INITIAL_FILTERS);
   const [page, setPage] = useState(0);
@@ -80,31 +91,13 @@ export default function ManageStudents() {
     setLoading(true);
     setError('');
 
-    const params = {
+    const params = buildStudentListParams({
       page,
       size: PAGE_SIZE,
       sort: 'updatedAt,desc',
-    };
-    if (appliedFilters.search.trim()) params.search = appliedFilters.search.trim();
-    if (appliedFilters.branch.trim()) params.branch = appliedFilters.branch.trim();
-    if (appliedFilters.graduationYear.trim()) {
-      const yr = Number.parseInt(appliedFilters.graduationYear.trim(), 10);
-      if (!Number.isNaN(yr)) params.graduationYear = yr;
-    }
-    if (appliedFilters.minCgpa.trim()) {
-      const cgpa = Number(appliedFilters.minCgpa.trim());
-      if (!Number.isNaN(cgpa)) params.minCgpa = cgpa;
-    }
-    if (appliedFilters.maxBacklogs.trim()) {
-      const bl = Number.parseInt(appliedFilters.maxBacklogs.trim(), 10);
-      if (!Number.isNaN(bl)) params.maxBacklogs = bl;
-    }
-    if (appliedFilters.verificationStatus) {
-      params.verificationStatus = appliedFilters.verificationStatus;
-    }
-    if (appliedFilters.placementStatus) {
-      params.placementStatus = appliedFilters.placementStatus;
-    }
+      filters: appliedFilters,
+      isBranchAdmin,
+    });
 
     try {
       const response = await studentService.listStudents(params);
@@ -125,7 +118,7 @@ export default function ManageStudents() {
     } finally {
       setLoading(false);
     }
-  }, [appliedFilters, page]);
+  }, [appliedFilters, isBranchAdmin, page]);
 
   useEffect(() => {
     loadStudents();
@@ -312,7 +305,7 @@ export default function ManageStudents() {
       <header className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Users className="h-5 w-5 text-blue-700" />
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">
                 Manage Students
@@ -322,9 +315,17 @@ export default function ManageStudents() {
                   {pagedStudents.totalElements || 0} records
                 </span>
               )}
+              {isBranchAdmin && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                  <Lock className="h-3 w-3" />
+                  Branch Scope: {getBranchLabel(branch)}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Search student profiles, verify academic records, adjust placement status, or create/update student records.
+              {isBranchAdmin
+                ? `Search, verify, and manage JECRC Foundation students assigned strictly to your ${branch || 'department'} branch.`
+                : 'Search student profiles, verify academic records, adjust placement status, or create/update student records.'}
             </p>
           </div>
 
@@ -356,13 +357,30 @@ export default function ManageStudents() {
 
             <div>
               <label className="block text-xs font-medium text-slate-600">Branch</label>
-              <input
-                type="text"
-                placeholder="e.g. CSE"
-                value={filters.branch}
-                onChange={(e) => setFilters((prev) => ({ ...prev, branch: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
+              {isBranchAdmin ? (
+                <input
+                  type="text"
+                  disabled
+                  readOnly
+                  aria-label="Assigned Branch Scope"
+                  value={getBranchLabel(branch)}
+                  className="mt-1 w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700"
+                />
+              ) : (
+                <select
+                  aria-label="Filter by Branch"
+                  value={filters.branch}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, branch: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">All Branches</option>
+                  {FOUNDATION_BRANCH_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.value}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>
@@ -595,14 +613,16 @@ export default function ManageStudents() {
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(st)}
-                            title="Delete Student"
-                            className="rounded-lg border border-red-200 bg-white p-1.5 text-red-700 hover:bg-red-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {canDeleteStudents && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(st)}
+                              title="Delete Student"
+                              className="rounded-lg border border-red-200 bg-white p-1.5 text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -649,6 +669,7 @@ export default function ManageStudents() {
         loading={detailLoading}
         error={detailError}
         student={detailData}
+        canDelete={canDeleteStudents}
         busyAction={busyAction}
         moderationError={moderationError}
         onClose={() => {
@@ -661,13 +682,17 @@ export default function ManageStudents() {
         onEditStudent={(st) => handleOpenEditModal(st)}
         onUpdateVerification={handleUpdateVerification}
         onUpdatePlacementStatus={handleUpdatePlacementStatus}
-        onRequestDelete={(st) => setDeleteTarget(st)}
+        onRequestDelete={(st) => {
+          if (canDeleteStudents) setDeleteTarget(st);
+        }}
       />
 
       <StudentFormModal
         open={formOpen}
         mode={formMode}
         initialStudent={editingStudent}
+        isBranchAdmin={isBranchAdmin}
+        assignedBranch={branch || ''}
         loadingInitial={loadingEdit}
         submitting={submittingForm}
         apiError={formApiError}
@@ -679,24 +704,26 @@ export default function ManageStudents() {
         onSubmit={handleSubmitForm}
       />
 
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        title="Delete Student Profile"
-        description={
-          deleteTarget
-            ? `Permanently delete the student profile for ${deleteTarget.fullName} (${
-                deleteTarget.enrollmentNumber || deleteTarget.email
-              })? This action cannot be undone.`
-            : ''
-        }
-        confirmLabel="Yes, Delete Student"
-        variant="danger"
-        confirmLoading={busyAction === 'delete'}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => {
-          if (busyAction !== 'delete') setDeleteTarget(null);
-        }}
-      />
+      {canDeleteStudents && (
+        <ConfirmDialog
+          open={Boolean(deleteTarget)}
+          title="Delete Student Profile"
+          description={
+            deleteTarget
+              ? `Permanently delete the student profile for ${deleteTarget.fullName} (${
+                  deleteTarget.enrollmentNumber || deleteTarget.email
+                })? This action cannot be undone.`
+              : ''
+          }
+          confirmLabel="Yes, Delete Student"
+          variant="danger"
+          confirmLoading={busyAction === 'delete'}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => {
+            if (busyAction !== 'delete') setDeleteTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }

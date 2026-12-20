@@ -4,7 +4,7 @@
 
 | Backend Module | Owned Tables | Purpose |
 | :--- | :--- | :--- |
-| `auth` | `users`, `refresh_tokens` | Credentials, `SUPER_ADMIN`/`BRANCH_ADMIN`/`STUDENT`/`COMPANY` roles, `institution`, email-derived/assigned `branch` (`IT`, `CSE`, `AI`, `ME`, `CE`, `ECE`, `CSAI`, `EE`), email OTP status, hashed refresh token sessions |
+| `auth` | `users`, `refresh_tokens` | Credentials, `SUPER_ADMIN`/`BRANCH_ADMIN`/`STUDENT`/`COMPANY` roles, `institution`, email-derived/assigned `branch` (`CSE`, `IT`, `CSAI`, `ME`, `CE`, `EE`, `AIDS`, `ECE`), email OTP status, hashed refresh token sessions |
 | `student` | `students`, `academic_records`, `student_skills`, `student_certifications` | Personal info, college/semester/CGPA/backlog tracking, 10th/12th/diploma records, skills, certifications, completion tracking |
 | `company` | `companies` | Company profile (industry, size, location, contacts, logo), embedded recruiter contact details, and Admin verification workflow |
 | `placement` | `placement_drives`, `placement_drive_eligible_branches`, `placement_drive_graduation_years`, `placement_drive_required_skills` | Recruitment opportunities for verified companies, CTC/stipend, CGPA/backlog/branch/year/skill eligibility criteria, application windows, and lifecycle status |

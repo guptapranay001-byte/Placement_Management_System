@@ -148,6 +148,12 @@ class AdminUserModuleIntegrationTest {
                         .content("{\"fullName\":\"Invalid Branch\",\"email\":\"bad.b@jecrc.ac.in\",\"password\":\"BranchPass@123\",\"branch\":\"MECH\"}"))
                 .andExpect(status().isBadRequest());
 
+        mockMvc.perform(post("/api/v1/admin/users/branch-admins")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Deprecated AI\",\"email\":\"old.ai@jecrc.ac.in\",\"password\":\"BranchPass@123\",\"branch\":\"AI\"}"))
+                .andExpect(status().isBadRequest());
+
         CreateBranchAdminRequest postEscalate = new CreateBranchAdminRequest();
         postEscalate.setFullName("Post Escalate");
         postEscalate.setEmail("post.esc@jecrc.ac.in");
@@ -159,6 +165,18 @@ class AdminUserModuleIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(postEscalate)))
                 .andExpect(status().isForbidden());
+
+        CreateBranchAdminRequest createAids = new CreateBranchAdminRequest();
+        createAids.setFullName("TPO AIDS");
+        createAids.setEmail("tpo.aids@jecrc.ac.in");
+        createAids.setPassword("BranchPass@123");
+        createAids.setBranch(DepartmentBranch.AIDS);
+        mockMvc.perform(post("/api/v1/admin/users/branch-admins")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createAids)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.branch").value("AIDS"));
 
         CreateBranchAdminRequest createCse = new CreateBranchAdminRequest();
         createCse.setFullName("Prof. Alok Sharma");
@@ -239,7 +257,26 @@ class AdminUserModuleIntegrationTest {
                         .param("sort", "createdAt,desc")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.totalElements").value(3));
+                .andExpect(jsonPath("$.data.totalElements").value(4));
+
+        // Reassigning an admin to AIDS updates branch cleanly
+        UpdateBranchAdminBranchRequest toAids = new UpdateBranchAdminBranchRequest();
+        toAids.setBranch(DepartmentBranch.AIDS);
+        mockMvc.perform(patch("/api/v1/admin/users/{id}/branch", itAdminId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(toAids)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.branch").value("AIDS"));
+
+        UpdateBranchAdminBranchRequest backToIt = new UpdateBranchAdminBranchRequest();
+        backToIt.setBranch(DepartmentBranch.IT);
+        mockMvc.perform(patch("/api/v1/admin/users/{id}/branch", itAdminId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(backToIt)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.branch").value("IT"));
 
         mockMvc.perform(get("/api/v1/admin/users")
                         .param("page", "0")

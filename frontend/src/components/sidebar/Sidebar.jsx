@@ -2,27 +2,13 @@ import { useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
-import { formatUserRoleLabel } from '../../utils/roleRoutes';
+import {
+  ADMIN_SIDEBAR_NAV_BY_ROLE,
+  formatUserRoleLabel,
+} from '../../utils/roleRoutes';
 
 const NAV_BY_ROLE = {
-  SUPER_ADMIN: [
-    { label: 'Dashboard', to: '/admin/dashboard' },
-    { label: 'Branch Admins', to: '/admin/branch-admins' },
-    { label: 'Manage Students', to: '/admin/students' },
-    { label: 'Manage Companies', to: '/admin/companies' },
-    { label: 'Manage Drives', to: '/admin/drives' },
-    { label: 'Applications', to: '/admin/applications' },
-    { label: 'Interviews', to: '/admin/interviews' },
-    { label: 'Offers', to: '/admin/offers' },
-    { label: 'Attendance', to: '/admin/attendance' },
-    { label: 'Announcements', to: '/admin/announcements' },
-    { label: 'Notifications', to: '/admin/notifications' },
-    { label: 'Reports', to: '/admin/reports' },
-  ],
-  BRANCH_ADMIN: [
-    { label: 'Dashboard', to: '/admin/dashboard' },
-    { label: 'Notifications', to: '/admin/notifications' },
-  ],
+  ...ADMIN_SIDEBAR_NAV_BY_ROLE,
   STUDENT: [
     { label: 'Dashboard', to: '/student/dashboard' },
     { label: 'Placement Drives', to: '/student/drives' },

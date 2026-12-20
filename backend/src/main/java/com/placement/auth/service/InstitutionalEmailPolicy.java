@@ -29,13 +29,13 @@ public final class InstitutionalEmailPolicy {
             "Student registration requires a valid @jecrc.ac.in (JECRC Foundation) or @jecrcu.edu.in (JECRC University) email address";
 
     public static final String INVALID_FOUNDATION_FORMAT_MESSAGE =
-            "JECRC Foundation emails must follow name.branchYY@jecrc.ac.in with an allowed branch code (IT, CSE, AI, ME, CE, ECE, CSAI, EE) and 2 digits";
+            "JECRC Foundation emails must follow name.branchYY@jecrc.ac.in with an allowed branch code (CSE, IT, CSAI, ME, CE, EE, AIDS, ECE) and 2 digits";
 
     public static final String INVALID_UNIVERSITY_FORMAT_MESSAGE =
             "JECRC University emails must be a valid email address ending with @jecrcu.edu.in";
 
     private static final Pattern FOUNDATION_LOCAL_PART_PATTERN = Pattern.compile(
-            "^[a-z0-9_-]+(?:\\.[a-z0-9_-]+)*\\.(csai|cse|ece|it|ai|me|ce|ee)\\d{2}$"
+            "^[a-z0-9_-]+(?:\\.[a-z0-9_-]+)*\\.(csai|aids|cse|ece|it|me|ce|ee)\\d{2}$"
     );
 
     private static final Pattern UNIVERSITY_LOCAL_PART_PATTERN = Pattern.compile(

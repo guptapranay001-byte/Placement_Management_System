@@ -1,12 +1,12 @@
 export const ALLOWED_FOUNDATION_BRANCHES = Object.freeze([
-  'IT',
   'CSE',
-  'AI',
+  'IT',
+  'CSAI',
   'ME',
   'CE',
-  'ECE',
-  'CSAI',
   'EE',
+  'AIDS',
+  'ECE',
 ]);
 
 export const INSTITUTION_DISPLAY_NAMES = Object.freeze({
@@ -15,7 +15,7 @@ export const INSTITUTION_DISPLAY_NAMES = Object.freeze({
 });
 
 export const UNIVERSITY_REGISTRATION_ENABLED =
-  import.meta.env.VITE_ENABLE_UNIVERSITY_EMAIL === 'true';
+  import.meta.env?.VITE_ENABLE_UNIVERSITY_EMAIL === 'true';
 
 export const UNSUPPORTED_STUDENT_DOMAIN_MESSAGE = UNIVERSITY_REGISTRATION_ENABLED
   ? 'Student registration requires a valid @jecrc.ac.in (JECRC Foundation) or @jecrcu.edu.in (JECRC University) email address'
@@ -25,13 +25,13 @@ export const UNIVERSITY_REGISTRATION_DISABLED_MESSAGE =
   'JECRC University (@jecrcu.edu.in) registration is currently disabled. Please use your JECRC Foundation (@jecrc.ac.in) email address';
 
 export const INVALID_FOUNDATION_FORMAT_MESSAGE =
-  'JECRC Foundation emails must follow name.branchYY@jecrc.ac.in with an allowed branch code (IT, CSE, AI, ME, CE, ECE, CSAI, EE) and 2 digits';
+  `JECRC Foundation emails must follow name.branchYY@jecrc.ac.in with an allowed branch code (${ALLOWED_FOUNDATION_BRANCHES.join(', ')}) and 2 digits`;
 
 export const INVALID_UNIVERSITY_FORMAT_MESSAGE =
   'JECRC University emails must be a valid email address ending with @jecrcu.edu.in';
 
 const FOUNDATION_LOCAL_PART_PATTERN =
-  /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.(csai|cse|ece|it|ai|me|ce|ee)\d{2}$/;
+  /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.(csai|aids|cse|ece|it|me|ce|ee)\d{2}$/;
 
 const UNIVERSITY_LOCAL_PART_PATTERN =
   /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;

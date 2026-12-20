@@ -142,12 +142,22 @@ class AuthModuleIntegrationTest {
                         .header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + branchAdminToken))
                 .andExpect(status().isOk());
 
-        // Fail-closed in Stage 2A: un-scoped SUPER_ADMIN endpoints reject BRANCH_ADMIN with 403
+        // Remaining un-scoped SUPER_ADMIN endpoints still reject BRANCH_ADMIN with 403
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/dashboard/admin")
                         .header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + branchAdminToken))
                 .andExpect(status().isForbidden());
 
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/companies")
+                        .header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + branchAdminToken))
+                .andExpect(status().isForbidden());
+
+        // Phase 3B: BRANCH_ADMIN can access own scoped student listing, while cross-branch query rejects with 403
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/students")
+                        .header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + branchAdminToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/students")
+                        .param("branch", "CSE")
                         .header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + branchAdminToken))
                 .andExpect(status().isForbidden());
     }
