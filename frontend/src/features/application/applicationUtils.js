@@ -1,0 +1,28 @@
+export const APPLICATION_STATUS_OPTIONS = [
+  { value: '', label: 'All Statuses' },
+  { value: 'APPLIED', label: 'Applied' },
+  { value: 'UNDER_REVIEW', label: 'Under Review' },
+  { value: 'SHORTLISTED', label: 'Shortlisted' },
+  { value: 'SELECTED', label: 'Selected' },
+  { value: 'REJECTED', label: 'Rejected' },
+  { value: 'WITHDRAWN', label: 'Withdrawn' },
+];
+
+const WITHDRAWABLE_STATUSES = new Set(['APPLIED', 'UNDER_REVIEW', 'SHORTLISTED']);
+
+export function canWithdrawApplication(status) {
+  return WITHDRAWABLE_STATUSES.has(status);
+}
+
+export function getWithdrawRestrictionMessage(status) {
+  switch (status) {
+    case 'SELECTED':
+      return 'Selected applications cannot be withdrawn.';
+    case 'REJECTED':
+      return 'Rejected applications cannot be withdrawn.';
+    case 'WITHDRAWN':
+      return 'This application has already been withdrawn.';
+    default:
+      return '';
+  }
+}

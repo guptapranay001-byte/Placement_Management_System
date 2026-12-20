@@ -1,0 +1,179 @@
+package com.placement.student.controller;
+
+import com.placement.common.response.ApiResponse;
+import com.placement.common.response.PagedResponse;
+import com.placement.security.UserPrincipal;
+import com.placement.student.dto.*;
+import com.placement.student.entity.PlacementStatus;
+import com.placement.student.entity.VerificationStatus;
+import com.placement.student.service.StudentService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.math.BigDecimal;
+
+/**
+ * REST endpoints for student self-service profile management and admin student moderation.
+ */
+@RestController
+@RequestMapping("/api/v1/students")
+@RequiredArgsConstructor
+@Tag(name = "Students", description = "Student profile creation, updates, completion tracking, and admin management")
+public class StudentController {
+
+    private final StudentService studentService;
+
+    @PostMapping("/me")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Create the authenticated student's profile")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> createOwnProfile(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody StudentProfileRequest request
+    ) {
+        StudentProfileResponse created = studentService.createOwnProfile(principal.getId(), request);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Student profile created successfully", created));
+    }
+
+    @GetMapping("/me")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Retrieve the authenticated student's profile")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> getOwnProfile(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        StudentProfileResponse profile = studentService.getOwnProfile(principal.getId());
+        return ResponseEntity.ok(ApiResponse.ok("Student profile fetched", profile));
+    }
+
+    @PutMapping("/me")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Update the authenticated student's profile")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> updateOwnProfile(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody StudentProfileRequest request
+    ) {
+        StudentProfileResponse updated = studentService.updateOwnProfile(principal.getId(), request);
+        return ResponseEntity.ok(ApiResponse.ok("Student profile updated successfully", updated));
+    }
+
+    @PatchMapping("/me/skills")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Update the authenticated student's skills")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> updateOwnSkills(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody UpdateSkillsRequest request
+    ) {
+        StudentProfileResponse updated = studentService.updateOwnSkills(principal.getId(), request);
+        return ResponseEntity.ok(ApiResponse.ok("Student skills updated successfully", updated));
+    }
+
+    @PatchMapping("/me/certifications")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Update the authenticated student's certifications")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> updateOwnCertifications(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody UpdateCertificationsRequest request
+    ) {
+        StudentProfileResponse updated = studentService.updateOwnCertifications(principal.getId(), request);
+        return ResponseEntity.ok(ApiResponse.ok("Student certifications updated successfully", updated));
+    }
+
+    @GetMapping("/me/completion")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Retrieve profile completion breakdown for the authenticated student")
+    public ResponseEntity<ApiResponse<ProfileCompletionResponse>> getOwnCompletion(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        ProfileCompletionResponse completion = studentService.getOwnProfileCompletion(principal.getId());
+        return ResponseEntity.ok(ApiResponse.ok("Profile completion calculated", completion));
+    }
+
+    @PostMapping
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: create a student profile linked to an existing STUDENT user")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> createStudentByAdmin(
+            @Valid @RequestBody AdminCreateStudentRequest request
+    ) {
+        StudentProfileResponse created = studentService.createProfileByAdmin(request);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Student record created successfully", created));
+    }
+
+    @GetMapping
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: list and filter student records with pagination")
+    public ResponseEntity<ApiResponse<PagedResponse<StudentSummaryResponse>>> listStudents(
+            @RequestParam(required = false) String branch,
+            @RequestParam(required = false) Integer graduationYear,
+            @RequestParam(required = false) BigDecimal minCgpa,
+            @RequestParam(required = false) Integer maxBacklogs,
+            @RequestParam(required = false) VerificationStatus verificationStatus,
+            @RequestParam(required = false) PlacementStatus placementStatus,
+            @RequestParam(required = false) String search,
+            @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        PagedResponse<StudentSummaryResponse> students = studentService.listStudents(
+                branch, graduationYear, minCgpa, maxBacklogs, verificationStatus, placementStatus, search, pageable
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Students fetched successfully", students));
+    }
+
+    @GetMapping("/{studentId}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: fetch full student profile by student ID")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> getStudentById(@PathVariable Long studentId) {
+        StudentProfileResponse profile = studentService.getStudentById(studentId);
+        return ResponseEntity.ok(ApiResponse.ok("Student record fetched", profile));
+    }
+
+    @PutMapping("/{studentId}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: update a student's profile and academic records")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> updateStudentByAdmin(
+            @PathVariable Long studentId,
+            @Valid @RequestBody StudentProfileRequest request
+    ) {
+        StudentProfileResponse updated = studentService.updateStudentByAdmin(studentId, request);
+        return ResponseEntity.ok(ApiResponse.ok("Student record updated successfully", updated));
+    }
+
+    @PatchMapping("/{studentId}/verification")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: verify or reject a student profile")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> updateVerificationStatus(
+            @PathVariable Long studentId,
+            @Valid @RequestBody StudentVerificationRequest request
+    ) {
+        StudentProfileResponse updated = studentService.updateVerificationStatus(studentId, request);
+        return ResponseEntity.ok(ApiResponse.ok("Student verification status updated", updated));
+    }
+
+    @PatchMapping("/{studentId}/placement-status")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: update a student's placement status")
+    public ResponseEntity<ApiResponse<StudentProfileResponse>> updatePlacementStatus(
+            @PathVariable Long studentId,
+            @Valid @RequestBody StudentPlacementStatusRequest request
+    ) {
+        StudentProfileResponse updated = studentService.updatePlacementStatus(studentId, request);
+        return ResponseEntity.ok(ApiResponse.ok("Student placement status updated", updated));
+    }
+
+    @DeleteMapping("/{studentId}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: delete a student profile record")
+    public ResponseEntity<ApiResponse<Void>> deleteStudent(@PathVariable Long studentId) {
+        studentService.deleteStudent(studentId);
+        return ResponseEntity.ok(ApiResponse.ok("Student profile deleted successfully", null));
+    }
+}

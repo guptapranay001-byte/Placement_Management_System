@@ -1,0 +1,253 @@
+package com.placement.dashboard.service;
+
+import com.placement.common.exception.BadRequestException;
+import com.placement.common.response.PagedResponse;
+import com.placement.dashboard.dto.*;
+import com.placement.dashboard.dto.PlacementAnalyticsResponse.BranchPlacementStats;
+import com.placement.dashboard.dto.PlacementAnalyticsResponse.GraduationYearPlacementStats;
+import com.placement.dashboard.dto.RecruitmentTrendsResponse.MonthlyRecruitmentTrend;
+import com.placement.dashboard.repository.AnalyticsQueryRepository;
+import com.placement.dashboard.repository.AnalyticsQueryRepository.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.time.YearMonth;
+import java.util.*;
+
+/**
+ * Administrative placement, company, package, recruitment-trend, and application analytics workflows.
+ */
+@Service
+@RequiredArgsConstructor
+public class AnalyticsService {
+
+    private static final int MIN_GRADUATION_YEAR = 1950;
+    private static final int MAX_GRADUATION_YEAR = 2100;
+
+    private final AnalyticsQueryRepository analyticsQueryRepository;
+
+    @Transactional(readOnly = true)
+    public PlacementAnalyticsResponse getPlacementAnalytics(AnalyticsFilter rawFilter) {
+        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+        StudentPlacementTotals totals = analyticsQueryRepository.fetchStudentPlacementTotals(filter);
+
+        List<BranchPlacementStats> branchWise = analyticsQueryRepository.fetchPlacementGroupedByBranch(filter).stream()
+                .map(row -> BranchPlacementStats.builder()
+                        .branch(row.groupKey())
+                        .totalStudents(row.totalStudents())
+                        .eligibleStudents(row.eligibleStudents())
+                        .placedStudents(row.placedStudents())
+                        .unplacedStudents(row.unplacedStudents())
+                        .optedOutStudents(row.optedOutStudents())
+                        .placementPercentage(
+                                PackageSummaryCalculator.calculatePercentage(
+                                        row.placedStudents(), row.eligibleStudents()
+                                )
+                        )
+                        .build())
+                .toList();
+
+        List<GraduationYearPlacementStats> yearWise = analyticsQueryRepository
+                .fetchPlacementGroupedByGraduationYear(filter).stream()
+                .map(row -> GraduationYearPlacementStats.builder()
+                        .graduationYear(row.groupKey())
+                        .totalStudents(row.totalStudents())
+                        .eligibleStudents(row.eligibleStudents())
+                        .placedStudents(row.placedStudents())
+                        .unplacedStudents(row.unplacedStudents())
+                        .optedOutStudents(row.optedOutStudents())
+                        .placementPercentage(
+                                PackageSummaryCalculator.calculatePercentage(
+                                        row.placedStudents(), row.eligibleStudents()
+                                )
+                        )
+                        .build())
+                .toList();
+
+        return PlacementAnalyticsResponse.builder()
+                .totalRegisteredStudents(totals.totalRegistered())
+                .totalEligibleStudents(totals.totalEligible())
+                .placedStudents(totals.placed())
+                .unplacedStudents(totals.unplaced())
+                .optedOutStudents(totals.optedOut())
+                .overallPlacementPercentage(
+                        PackageSummaryCalculator.calculatePercentage(totals.placed(), totals.totalEligible())
+                )
+                .branchWisePlacement(branchWise)
+                .graduationYearWisePlacement(yearWise)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<CompanyAnalyticsResponse> getCompanyAnalytics(AnalyticsFilter rawFilter, Pageable pageable) {
+        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+        Page<CompanyHeaderRow> companiesPage = analyticsQueryRepository.fetchFilteredCompanyPage(filter, pageable);
+
+        if (companiesPage.isEmpty()) {
+            return PagedResponse.from(new PageImpl<>(List.of(), pageable, companiesPage.getTotalElements()));
+        }
+
+        List<Long> companyIds = companiesPage.getContent().stream()
+                .map(CompanyHeaderRow::companyId)
+                .toList();
+
+        Map<Long, CompanyApplicationAggregateRow> appMetrics =
+                analyticsQueryRepository.fetchCompanyApplicationMetrics(companyIds, filter);
+        Map<Long, CompanyOfferAggregateRow> offerMetrics =
+                analyticsQueryRepository.fetchCompanyOfferMetrics(companyIds, filter);
+
+        List<CompanyAnalyticsResponse> items = companiesPage.getContent().stream()
+                .map(company -> {
+                    CompanyApplicationAggregateRow app = appMetrics.getOrDefault(
+                            company.companyId(), new CompanyApplicationAggregateRow(0L, 0L, 0L)
+                    );
+                    CompanyOfferAggregateRow offer = offerMetrics.getOrDefault(
+                            company.companyId(), new CompanyOfferAggregateRow(0L, 0L)
+                    );
+                    return CompanyAnalyticsResponse.builder()
+                            .companyId(company.companyId())
+                            .companyName(company.companyName())
+                            .applicationsReceived(app.applicationsReceived())
+                            .shortlistedCandidates(app.shortlistedCandidates())
+                            .selectedCandidates(app.selectedCandidates())
+                            .offersIssued(offer.offersIssued())
+                            .offersAccepted(offer.offersAccepted())
+                            .hiringConversionRate(
+                                    PackageSummaryCalculator.calculatePercentage(
+                                            offer.offersAccepted(), app.applicationsReceived()
+                                    )
+                            )
+                            .build();
+                })
+                .toList();
+
+        return PagedResponse.from(new PageImpl<>(items, pageable, companiesPage.getTotalElements()));
+    }
+
+    @Transactional(readOnly = true)
+    public PackageAnalyticsResponse getPackageAnalytics(AnalyticsFilter rawFilter) {
+        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+        List<BigDecimal> packagesAsc = analyticsQueryRepository.fetchFilteredStudentMaxAcceptedPackages(filter);
+        long acceptedOffersCount = analyticsQueryRepository.countFilteredAcceptedOffers(filter);
+        PackageSummaryCalculator.PackageStats stats = PackageSummaryCalculator.summarizeAscending(packagesAsc);
+
+        return PackageAnalyticsResponse.builder()
+                .placedStudentsWithPackageCount(packagesAsc.size())
+                .acceptedOffersCount(acceptedOffersCount)
+                .highestCtcLpa(stats.highest())
+                .lowestCtcLpa(stats.lowest())
+                .averageCtcLpa(stats.average())
+                .medianCtcLpa(stats.median())
+                .ctcDistribution(stats.buckets())
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public RecruitmentTrendsResponse getRecruitmentTrends(AnalyticsFilter rawFilter) {
+        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+        Map<YearMonth, TrendAccumulator> byMonth = new TreeMap<>();
+
+        for (MonthlyCountRow row : analyticsQueryRepository.fetchMonthlyApplications(filter)) {
+            byMonth.computeIfAbsent(YearMonth.of(row.year(), row.month()), ym -> new TrendAccumulator())
+                    .applicationsReceived = row.primaryCount();
+        }
+        for (MonthlyCountRow row : analyticsQueryRepository.fetchMonthlyCompletedInterviews(filter)) {
+            byMonth.computeIfAbsent(YearMonth.of(row.year(), row.month()), ym -> new TrendAccumulator())
+                    .interviewsConducted = row.primaryCount();
+        }
+        for (MonthlyCountRow row : analyticsQueryRepository.fetchMonthlyOffersIssued(filter)) {
+            byMonth.computeIfAbsent(YearMonth.of(row.year(), row.month()), ym -> new TrendAccumulator())
+                    .offersIssued = row.primaryCount();
+        }
+        for (MonthlyCountRow row : analyticsQueryRepository.fetchMonthlyOffersAcceptedAndStudentsPlaced(filter)) {
+            TrendAccumulator acc = byMonth.computeIfAbsent(
+                    YearMonth.of(row.year(), row.month()), ym -> new TrendAccumulator()
+            );
+            acc.offersAccepted = row.primaryCount();
+            acc.studentsPlaced = row.secondaryCount();
+        }
+
+        List<MonthlyRecruitmentTrend> trends = byMonth.entrySet().stream()
+                .map(entry -> {
+                    YearMonth ym = entry.getKey();
+                    TrendAccumulator acc = entry.getValue();
+                    return MonthlyRecruitmentTrend.builder()
+                            .year(ym.getYear())
+                            .month(ym.getMonthValue())
+                            .yearMonth(ym.toString())
+                            .applicationsReceived(acc.applicationsReceived)
+                            .interviewsConducted(acc.interviewsConducted)
+                            .offersIssued(acc.offersIssued)
+                            .offersAccepted(acc.offersAccepted)
+                            .studentsPlaced(acc.studentsPlaced)
+                            .build();
+                })
+                .toList();
+
+        return RecruitmentTrendsResponse.builder()
+                .monthlyTrends(trends)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public ApplicationAnalyticsResponse getApplicationAnalytics(AnalyticsFilter rawFilter) {
+        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+        ApplicationTotals totals = analyticsQueryRepository.fetchFilteredApplicationTotals(filter);
+
+        return ApplicationAnalyticsResponse.builder()
+                .totalApplications(totals.totalApplications())
+                .applied(totals.applied())
+                .underReview(totals.underReview())
+                .shortlisted(totals.shortlisted())
+                .rejected(totals.rejected())
+                .selected(totals.selected())
+                .withdrawn(totals.withdrawn())
+                .branchBreakdown(analyticsQueryRepository.fetchApplicationBreakdownByBranch(filter))
+                .companyBreakdown(analyticsQueryRepository.fetchApplicationBreakdownByCompany(filter))
+                .build();
+    }
+
+    private AnalyticsFilter validateAndNormalizeFilter(AnalyticsFilter raw) {
+        if (raw == null) {
+            return new AnalyticsFilter(null, null, null, null, null, null);
+        }
+        if (raw.graduationYear() != null
+                && (raw.graduationYear() < MIN_GRADUATION_YEAR || raw.graduationYear() > MAX_GRADUATION_YEAR)) {
+            throw new BadRequestException(
+                    "graduationYear must be between " + MIN_GRADUATION_YEAR + " and " + MAX_GRADUATION_YEAR
+            );
+        }
+        if (raw.companyId() != null && raw.companyId() <= 0) {
+            throw new BadRequestException("companyId must be a positive ID");
+        }
+        if (raw.driveId() != null && raw.driveId() <= 0) {
+            throw new BadRequestException("driveId must be a positive ID");
+        }
+        if (raw.dateFrom() != null && raw.dateTo() != null && raw.dateFrom().isAfter(raw.dateTo())) {
+            throw new BadRequestException("dateFrom cannot be after dateTo");
+        }
+        String normalizedBranch = StringUtils.hasText(raw.branch()) ? raw.branch().trim() : null;
+        return new AnalyticsFilter(
+                raw.graduationYear(),
+                normalizedBranch,
+                raw.companyId(),
+                raw.driveId(),
+                raw.dateFrom(),
+                raw.dateTo()
+        );
+    }
+
+    private static final class TrendAccumulator {
+        long applicationsReceived;
+        long interviewsConducted;
+        long offersIssued;
+        long offersAccepted;
+        long studentsPlaced;
+    }
+}

@@ -1,0 +1,310 @@
+package com.placement.student.service;
+
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
+import com.placement.auth.entity.UserRole;
+import com.placement.auth.service.InstitutionalEmailPolicy;
+import com.placement.auth.service.UserAccountLookupService;
+import com.placement.common.exception.BadRequestException;
+import com.placement.common.exception.DuplicateResourceException;
+import com.placement.common.exception.ForbiddenOperationException;
+import com.placement.common.exception.ResourceNotFoundException;
+import com.placement.common.response.PagedResponse;
+import com.placement.student.dto.*;
+import com.placement.student.entity.AcademicRecord;
+import com.placement.student.entity.PlacementStatus;
+import com.placement.student.entity.Student;
+import com.placement.student.entity.VerificationStatus;
+import com.placement.student.repository.StudentRepository;
+import com.placement.student.repository.StudentSpecifications;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.Locale;
+import java.util.Objects;
+
+/**
+ * Business logic for student profile lifecycle, skills/certifications, completion tracking, and admin moderation.
+ */
+@Service
+@RequiredArgsConstructor
+public class StudentService {
+
+    private final StudentRepository studentRepository;
+    private final UserAccountLookupService userAccountLookupService;
+    private final ProfileCompletionCalculator completionCalculator;
+    private final StudentMapper studentMapper;
+
+    @Transactional
+    public StudentProfileResponse createOwnProfile(Long userId, StudentProfileRequest request) {
+        User user = userAccountLookupService.getRequiredUser(userId);
+        if (user.getRole() != UserRole.STUDENT) {
+            throw new ForbiddenOperationException("Only users with STUDENT role can create a student profile");
+        }
+        return createProfileForUser(user, request);
+    }
+
+    @Transactional
+    public StudentProfileResponse createProfileByAdmin(AdminCreateStudentRequest request) {
+        User user = userAccountLookupService.getRequiredUser(request.getUserId());
+        if (user.getRole() != UserRole.STUDENT) {
+            throw new BadRequestException("Student profile can only be linked to a user with STUDENT role");
+        }
+        return createProfileForUser(user, request);
+    }
+
+    @Transactional(readOnly = true)
+    public StudentProfileResponse getOwnProfile(Long userId) {
+        Student student = findDetailedStudentByUserId(userId);
+        return studentMapper.toProfileResponse(student);
+    }
+
+    @Transactional
+    public StudentProfileResponse updateOwnProfile(Long userId, StudentProfileRequest request) {
+        Student student = findDetailedStudentByUserId(userId);
+        String enrollmentNumber = normalizeEnrollment(request.getAcademicDetails().getEnrollmentNumber());
+        if (studentRepository.existsByEnrollmentNumberIgnoreCaseAndIdNot(enrollmentNumber, student.getId())) {
+            throw new DuplicateResourceException("Enrollment number is already registered to another student");
+        }
+
+        boolean academicFieldsChanged = hasProtectedAcademicChanges(student, request);
+        studentMapper.applyProfileRequest(student, request);
+        applyAuthoritativeInstitutionCollegeName(student, student.getUser());
+        applyAuthoritativeUserBranch(student, student.getUser());
+
+        if (student.getVerificationStatus() == VerificationStatus.VERIFIED && academicFieldsChanged) {
+            student.setVerificationStatus(VerificationStatus.PENDING);
+            student.setVerificationRemarks("Academic details updated by student; awaiting re-verification");
+        }
+
+        updateCompletionScore(student);
+        Student saved = studentRepository.save(student);
+        return studentMapper.toProfileResponse(saved);
+    }
+
+    @Transactional
+    public StudentProfileResponse updateOwnSkills(Long userId, UpdateSkillsRequest request) {
+        Student student = findDetailedStudentByUserId(userId);
+        student.setSkills(studentMapper.normalizeSkills(request.getSkills()));
+        updateCompletionScore(student);
+        Student saved = studentRepository.save(student);
+        return studentMapper.toProfileResponse(saved);
+    }
+
+    @Transactional
+    public StudentProfileResponse updateOwnCertifications(Long userId, UpdateCertificationsRequest request) {
+        Student student = findDetailedStudentByUserId(userId);
+        student.setCertifications(studentMapper.mapCertifications(request.getCertifications()));
+        updateCompletionScore(student);
+        Student saved = studentRepository.save(student);
+        return studentMapper.toProfileResponse(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public ProfileCompletionResponse getOwnProfileCompletion(Long userId) {
+        Student student = findDetailedStudentByUserId(userId);
+        return completionCalculator.calculate(student);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<StudentSummaryResponse> listStudents(
+            String branch,
+            Integer graduationYear,
+            BigDecimal minCgpa,
+            Integer maxBacklogs,
+            VerificationStatus verificationStatus,
+            PlacementStatus placementStatus,
+            String search,
+            Pageable pageable
+    ) {
+        Specification<Student> spec = StudentSpecifications.filterBy(
+                branch, graduationYear, minCgpa, maxBacklogs, verificationStatus, placementStatus, search
+        );
+        Page<StudentSummaryResponse> page = studentRepository.findAll(spec, pageable)
+                .map(studentMapper::toSummaryResponse);
+        return PagedResponse.from(page);
+    }
+
+    @Transactional(readOnly = true)
+    public StudentProfileResponse getStudentById(Long studentId) {
+        Student student = findDetailedStudentById(studentId);
+        return studentMapper.toProfileResponse(student);
+    }
+
+    @Transactional
+    public StudentProfileResponse updateStudentByAdmin(Long studentId, StudentProfileRequest request) {
+        Student student = findDetailedStudentById(studentId);
+        String enrollmentNumber = normalizeEnrollment(request.getAcademicDetails().getEnrollmentNumber());
+        if (studentRepository.existsByEnrollmentNumberIgnoreCaseAndIdNot(enrollmentNumber, student.getId())) {
+            throw new DuplicateResourceException("Enrollment number is already registered to another student");
+        }
+
+        studentMapper.applyProfileRequest(student, request);
+        applyAuthoritativeInstitutionCollegeName(student, student.getUser());
+        applyAuthoritativeUserBranch(student, student.getUser());
+        updateCompletionScore(student);
+        Student saved = studentRepository.save(student);
+        return studentMapper.toProfileResponse(saved);
+    }
+
+    @Transactional
+    public StudentProfileResponse updateVerificationStatus(Long studentId, StudentVerificationRequest request) {
+        Student student = findDetailedStudentById(studentId);
+        String remarks = request.getVerificationRemarks() == null ? null : request.getVerificationRemarks().trim();
+        if (request.getVerificationStatus() == VerificationStatus.REJECTED && (remarks == null || remarks.isBlank())) {
+            throw new BadRequestException("Verification remarks are required when rejecting a student profile");
+        }
+
+        student.setVerificationStatus(request.getVerificationStatus());
+        student.setVerificationRemarks(remarks);
+        Student saved = studentRepository.save(student);
+        return studentMapper.toProfileResponse(saved);
+    }
+
+    @Transactional
+    public StudentProfileResponse updatePlacementStatus(Long studentId, StudentPlacementStatusRequest request) {
+        Student student = findDetailedStudentById(studentId);
+        student.setPlacementStatus(request.getPlacementStatus());
+        Student saved = studentRepository.save(student);
+        return studentMapper.toProfileResponse(saved);
+    }
+
+    @Transactional
+    public void deleteStudent(Long studentId) {
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found with id: " + studentId));
+        studentRepository.delete(student);
+    }
+
+    private StudentProfileResponse createProfileForUser(User user, StudentProfileRequest request) {
+        if (studentRepository.existsByUserId(user.getId())) {
+            throw new DuplicateResourceException("Student profile already exists for this user");
+        }
+
+        String enrollmentNumber = normalizeEnrollment(request.getAcademicDetails().getEnrollmentNumber());
+        if (studentRepository.existsByEnrollmentNumberIgnoreCase(enrollmentNumber)) {
+            throw new DuplicateResourceException("Enrollment number is already registered");
+        }
+
+        Student student = new Student();
+        student.setUser(user);
+        student.setVerificationStatus(VerificationStatus.PENDING);
+        student.setPlacementStatus(PlacementStatus.UNPLACED);
+        studentMapper.applyProfileRequest(student, request);
+        applyAuthoritativeInstitutionCollegeName(student, user);
+        applyAuthoritativeUserBranch(student, user);
+        updateCompletionScore(student);
+
+        Student saved = studentRepository.save(student);
+        return studentMapper.toProfileResponse(saved);
+    }
+
+    private void updateCompletionScore(Student student) {
+        ProfileCompletionResponse completion = completionCalculator.calculate(student);
+        student.setProfileCompletionPercentage(completion.getCompletionPercentage());
+    }
+
+    private Student findDetailedStudentByUserId(Long userId) {
+        return studentRepository.findDetailedByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found for user id: " + userId));
+    }
+
+    private Student findDetailedStudentById(Long studentId) {
+        return studentRepository.findDetailedById(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found with id: " + studentId));
+    }
+
+    private void applyAuthoritativeInstitutionCollegeName(Student student, User user) {
+        if (user != null && user.getInstitution() != null) {
+            student.setCollegeName(user.getInstitution().getDisplayName());
+        }
+    }
+
+    private void applyAuthoritativeUserBranch(Student student, User user) {
+        DepartmentBranch authoritativeBranch = resolveAuthoritativeBranch(user);
+        if (authoritativeBranch != null) {
+            student.setBranch(authoritativeBranch.getCode());
+            return;
+        }
+        if (student.getBranch() == null || student.getBranch().isBlank()) {
+            throw new BadRequestException("Branch is required");
+        }
+    }
+
+    private DepartmentBranch resolveAuthoritativeBranch(User user) {
+        if (user == null) {
+            return null;
+        }
+        if (user.getBranch() != null) {
+            return user.getBranch();
+        }
+        if (user.getRole() == UserRole.STUDENT) {
+            return InstitutionalEmailPolicy.evaluate(UserRole.STUDENT, user.getEmail(), false)
+                    .branch()
+                    .orElse(null);
+        }
+        return null;
+    }
+
+    private String resolveEffectiveCollegeName(User user, AcademicDetailsDto academic) {
+        if (user != null && user.getInstitution() != null) {
+            return user.getInstitution().getDisplayName();
+        }
+        return academic.getCollegeName().trim();
+    }
+
+    private String resolveEffectiveBranch(User user, AcademicDetailsDto academic) {
+        DepartmentBranch authoritativeBranch = resolveAuthoritativeBranch(user);
+        if (authoritativeBranch != null) {
+            return authoritativeBranch.getCode();
+        }
+        return academic.getBranch() == null ? null : academic.getBranch().trim();
+    }
+
+    private boolean hasProtectedAcademicChanges(Student existing, StudentProfileRequest request) {
+        AcademicDetailsDto academic = request.getAcademicDetails();
+        String effectiveCollegeName = resolveEffectiveCollegeName(existing.getUser(), academic);
+        String effectiveBranch = resolveEffectiveBranch(existing.getUser(), academic);
+        if (!Objects.equals(existing.getCollegeName(), effectiveCollegeName)
+                || !Objects.equals(existing.getCourse(), academic.getCourse().trim())
+                || !Objects.equals(existing.getBranch(), effectiveBranch)
+                || !Objects.equals(existing.getEnrollmentNumber(), normalizeEnrollment(academic.getEnrollmentNumber()))
+                || !Objects.equals(existing.getCurrentSemester(), academic.getCurrentSemester())
+                || !Objects.equals(existing.getGraduationYear(), academic.getGraduationYear())
+                || !decimalsEqual(existing.getCgpa(), academic.getCgpa())
+                || !Objects.equals(existing.getActiveBacklogs(), academic.getActiveBacklogs())) {
+            return true;
+        }
+
+        EducationDetailsDto edu = request.getEducationDetails();
+        AcademicRecord record = existing.getAcademicRecord();
+        if (edu == null && record == null) {
+            return false;
+        }
+        if (edu == null || record == null) {
+            return true;
+        }
+        return !decimalsEqual(record.getTenthPercentage(), edu.getTenthPercentage())
+                || !decimalsEqual(record.getTwelfthPercentage(), edu.getTwelfthPercentage())
+                || !decimalsEqual(record.getDiplomaPercentage(), edu.getDiplomaPercentage());
+    }
+
+    private boolean decimalsEqual(BigDecimal first, BigDecimal second) {
+        if (first == null && second == null) {
+            return true;
+        }
+        if (first == null || second == null) {
+            return false;
+        }
+        return first.compareTo(second) == 0;
+    }
+
+    private String normalizeEnrollment(String enrollmentNumber) {
+        return enrollmentNumber == null ? "" : enrollmentNumber.trim().toUpperCase(Locale.ROOT);
+    }
+}
