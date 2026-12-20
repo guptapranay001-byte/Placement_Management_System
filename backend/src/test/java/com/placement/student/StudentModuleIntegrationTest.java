@@ -518,6 +518,105 @@ class StudentModuleIntegrationTest {
                 .path("data").path("accessToken").asText();
     }
 
+    @Test
+    void unprofiledStudentUsers_enforcesRoleBranchFilteringPaginationSortingAndManualCreateCompatibility() throws Exception {
+        User superAdmin = saveUser("Super Admin", "super.unprofiled@jecrc.ac.in", UserRole.SUPER_ADMIN, null, null);
+        saveUser("IT Branch Admin", "admin.it.unprofiled@jecrc.ac.in", UserRole.BRANCH_ADMIN, Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        saveUser("Recruiter", "recruiter.unprofiled@acme.com", UserRole.COMPANY, null, null);
+
+        User profiledIt = saveUser("Profiled IT", "profiled.it27@jecrc.ac.in", UserRole.STUDENT, Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        saveStudentProfile(profiledIt, "IT", "23BCON901", new BigDecimal("8.20"));
+
+        User unprofiledIt1 = saveUser("Aarav IT", "aarav.it27@jecrc.ac.in", UserRole.STUDENT, Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        User unprofiledIt2 = saveUser("Bhavya IT", "bhavya.it27@jecrc.ac.in", UserRole.STUDENT, Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        User unprofiledCse = saveUser("Chirag CSE", "chirag.cse27@jecrc.ac.in", UserRole.STUDENT, Institution.JECRC_FOUNDATION, DepartmentBranch.CSE);
+        User unprofiledAids = saveUser("Divya AIDS", "divya.aids27@jecrc.ac.in", UserRole.STUDENT, Institution.JECRC_FOUNDATION, DepartmentBranch.AIDS);
+
+        String superToken = loginAdmin(superAdmin.getEmail(), "AdminPass@123");
+        String itAdminToken = loginAdmin("admin.it.unprofiled@jecrc.ac.in", "AdminPass@123");
+
+        // 1. SUPER_ADMIN lists all unprofiled STUDENT users across branches with pagination & sorting, excluding profiled/company/admin
+        MvcResult superListRes = mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .param("page", "0")
+                        .param("size", "2")
+                        .param("sort", "fullName,asc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(4))
+                .andExpect(jsonPath("$.data.content.length()").value(2))
+                .andExpect(jsonPath("$.data.content[0].userId").value(unprofiledIt1.getId()))
+                .andExpect(jsonPath("$.data.content[0].fullName").value("Aarav IT"))
+                .andExpect(jsonPath("$.data.content[0].email").value("aarav.it27@jecrc.ac.in"))
+                .andExpect(jsonPath("$.data.content[0].institution").value("JECRC_FOUNDATION"))
+                .andExpect(jsonPath("$.data.content[0].branch").value("IT"))
+                .andExpect(jsonPath("$.data.content[1].userId").value(unprofiledIt2.getId()))
+                .andReturn();
+
+        String rawBody = superListRes.getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(rawBody)
+                .doesNotContain("password")
+                .doesNotContain("refreshToken")
+                .doesNotContain("accessToken");
+
+        // 2. SUPER_ADMIN can filter by any official branch (e.g. AIDS, CSE)
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .param("branch", "AIDS")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].userId").value(unprofiledAids.getId()));
+
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .param("branch", "CSE")
+                        .param("search", "chirag")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].userId").value(unprofiledCse.getId()));
+
+        // 3. Disallowed sort property returns 400
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .param("sort", "password,asc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isBadRequest());
+
+        // 4. BRANCH_ADMIN sees only assigned IT branch and gets 403 on cross-branch query
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));
+
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .param("branch", "CSE")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken))
+                .andExpect(status().isForbidden());
+
+        // 5. Manual userId creation remains compatible, removes user from unprofiled list, and rejects duplicate creation (409)
+        AdminCreateStudentRequest createReq = new AdminCreateStudentRequest();
+        createReq.setUserId(unprofiledIt1.getId());
+        createReq.setAcademicDetails(buildFullProfileRequest("23BCON990", new BigDecimal("8.90")).getAcademicDetails());
+
+        mockMvc.perform(post("/api/v1/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.userId").value(unprofiledIt1.getId()))
+                .andExpect(jsonPath("$.data.academicDetails.branch").value("IT"));
+
+        mockMvc.perform(post("/api/v1/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createReq)))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].userId").value(unprofiledIt2.getId()));
+    }
+
     private StudentProfileRequest buildFullProfileRequest(String enrollment, BigDecimal cgpa) {
         PersonalInfoDto personal = new PersonalInfoDto();
         personal.setPhone("+91 9876543210");

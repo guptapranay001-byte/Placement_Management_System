@@ -32,6 +32,12 @@ public class UserAccountLookupService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
     }
 
+    @Transactional
+    public User getRequiredUserForUpdate(Long userId) {
+        return userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+    }
+
     @Transactional(readOnly = true)
     public List<User> findEnabledUsersByRoles(Collection<UserRole> roles) {
         if (roles == null || roles.isEmpty()) {

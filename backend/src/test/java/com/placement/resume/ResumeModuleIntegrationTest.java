@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.placement.auth.dto.LoginRequest;
 import com.placement.auth.dto.RegisterRequest;
 import com.placement.auth.dto.VerifyEmailRequest;
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.repository.UserRepository;
@@ -151,7 +153,7 @@ class ResumeModuleIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().bytes(PDF_V1));
 
-        // 6. Student B cannot access Student A's resume version; Company is blocked completely
+        // 6. Student B cannot access Student A's resume version; Company is blocked completely; Unauthenticated is 401
         mockMvc.perform(get("/api/v1/resumes/me/versions/{id}/download", v1Id)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentBToken))
                 .andExpect(status().isForbidden());
@@ -160,7 +162,76 @@ class ResumeModuleIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyToken))
                 .andExpect(status().isForbidden());
 
-        // 7. Admin views history, downloads v1, then deletes all resumes for Student A (files + DB rows cleaned)
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}", studentAId))
+                .andExpect(status().isUnauthorized());
+
+        // 6b. Branch-scoped BRANCH_ADMIN access: IT admin can read/download IT student A; CSE admin gets 403; neither can delete
+        User itBranchAdmin = new User();
+        itBranchAdmin.setFullName("IT Branch Admin");
+        itBranchAdmin.setEmail("tpo.it.res@jecrc.ac.in");
+        itBranchAdmin.setPassword(passwordEncoder.encode("AdminPass@123"));
+        itBranchAdmin.setRole(UserRole.BRANCH_ADMIN);
+        itBranchAdmin.setInstitution(Institution.JECRC_FOUNDATION);
+        itBranchAdmin.setBranch(DepartmentBranch.IT);
+        itBranchAdmin.setEnabled(true);
+        userRepository.save(itBranchAdmin);
+
+        User cseBranchAdmin = new User();
+        cseBranchAdmin.setFullName("CSE Branch Admin");
+        cseBranchAdmin.setEmail("tpo.cse.res@jecrc.ac.in");
+        cseBranchAdmin.setPassword(passwordEncoder.encode("AdminPass@123"));
+        cseBranchAdmin.setRole(UserRole.BRANCH_ADMIN);
+        cseBranchAdmin.setInstitution(Institution.JECRC_FOUNDATION);
+        cseBranchAdmin.setBranch(DepartmentBranch.CSE);
+        cseBranchAdmin.setEnabled(true);
+        userRepository.save(cseBranchAdmin);
+
+        String itAdminToken = loginAndExtractToken("tpo.it.res@jecrc.ac.in", "AdminPass@123");
+        String cseAdminToken = loginAndExtractToken("tpo.cse.res@jecrc.ac.in", "AdminPass@123");
+
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}", studentAId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.originalFilename").value("student_a_v2.pdf"));
+
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}/versions", studentAId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalVersions").value(2));
+
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}/download", studentAId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(PDF_V2));
+
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}/versions/{versionId}/download", studentAId, v1Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(PDF_V1));
+
+        // Cross-branch BRANCH_ADMIN (CSE) blocked from IT Student A on all 4 read/download endpoints
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}", studentAId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cseAdminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}/versions", studentAId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cseAdminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}/download", studentAId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cseAdminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}/versions/{versionId}/download", studentAId, v1Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cseAdminToken))
+                .andExpect(status().isForbidden());
+
+        // Even same-branch BRANCH_ADMIN cannot delete student resumes
+        mockMvc.perform(delete("/api/v1/resumes/students/{studentId}", studentAId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + itAdminToken))
+                .andExpect(status().isForbidden());
+
+        // 7. Super Admin views across branches, downloads v1, then deletes all resumes for Student A (files + DB rows cleaned)
+        mockMvc.perform(get("/api/v1/resumes/students/{studentId}", studentAId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/resumes/students/{studentId}/versions", studentAId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isOk())

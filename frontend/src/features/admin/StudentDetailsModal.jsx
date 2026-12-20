@@ -8,11 +8,17 @@ import {
   AlertTriangle,
   Edit3,
   Trash2,
+  FileText,
+  Download,
+  ExternalLink,
+  Loader2,
+  History,
   X,
 } from 'lucide-react';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { formatDateTime } from '../placement/driveFormatters';
+import { formatFileSize } from '../resume/resumeUtils';
 import {
   PLACEMENT_STATUS_OPTIONS,
   VERIFICATION_STATUS_OPTIONS,
@@ -27,8 +33,16 @@ export function StudentDetailsModal({
   canDelete = false,
   busyAction = '',
   moderationError = '',
+  resumeLoading = false,
+  resumeError = '',
+  activeResume = null,
+  resumeVersions = [],
+  downloadingResumeKey = '',
   onClose,
   onRetry,
+  onRetryResume,
+  onDownloadActiveResume,
+  onDownloadResumeVersion,
   onEditStudent,
   onUpdateVerification,
   onUpdatePlacementStatus,
@@ -200,14 +214,80 @@ export function StudentDetailsModal({
                 <section className="rounded-xl border border-slate-200 p-4">
                   <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
                     <User className="h-3.5 w-3.5 text-blue-700" />
-                    Personal, 10th / 12th & Skills
+                    Personal, Links &amp; Education Details
                   </h3>
-                  <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+                  <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                     <InfoField label="Phone" value={personal?.phone} />
-                    <InfoField label="City / State" value={[personal?.city, personal?.state].filter(Boolean).join(', ')} />
-                    <InfoField label="10th %" value={education?.tenthPercentage !== null && education?.tenthPercentage !== undefined ? `${education.tenthPercentage}%` : null} />
-                    <InfoField label="12th %" value={education?.twelfthPercentage !== null && education?.twelfthPercentage !== undefined ? `${education.twelfthPercentage}%` : null} />
+                    <InfoField
+                      label="City / State"
+                      value={[personal?.city, personal?.state].filter(Boolean).join(', ')}
+                    />
+                    <InfoField
+                      label="Gap Years"
+                      value={
+                        education?.gapYears !== null && education?.gapYears !== undefined
+                          ? education.gapYears
+                          : null
+                      }
+                    />
+                    <LinkField label="LinkedIn URL" url={personal?.linkedinUrl} />
+                    <LinkField label="GitHub URL" url={personal?.githubUrl} />
+                    <LinkField label="Portfolio URL" url={personal?.portfolioUrl} />
                   </dl>
+
+                  <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-3">
+                    <div className="rounded-lg bg-slate-50 p-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        10th Education
+                      </p>
+                      <dl className="mt-2 space-y-1.5 text-xs">
+                        <InfoField label="Board" value={education?.tenthBoard} />
+                        <InfoField label="School" value={education?.tenthSchool} />
+                        <InfoField
+                          label="Passing Year / %"
+                          value={formatEducationSummary(
+                            education?.tenthPassingYear,
+                            education?.tenthPercentage
+                          )}
+                        />
+                      </dl>
+                    </div>
+
+                    <div className="rounded-lg bg-slate-50 p-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        12th Education
+                      </p>
+                      <dl className="mt-2 space-y-1.5 text-xs">
+                        <InfoField label="Board" value={education?.twelfthBoard} />
+                        <InfoField label="School" value={education?.twelfthSchool} />
+                        <InfoField
+                          label="Passing Year / %"
+                          value={formatEducationSummary(
+                            education?.twelfthPassingYear,
+                            education?.twelfthPercentage
+                          )}
+                        />
+                      </dl>
+                    </div>
+
+                    <div className="rounded-lg bg-slate-50 p-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Diploma Details
+                      </p>
+                      <dl className="mt-2 space-y-1.5 text-xs">
+                        <InfoField label="Institution" value={education?.diplomaInstitution} />
+                        <InfoField label="Branch" value={education?.diplomaBranch} />
+                        <InfoField
+                          label="Passing Year / %"
+                          value={formatEducationSummary(
+                            education?.diplomaPassingYear,
+                            education?.diplomaPercentage
+                          )}
+                        />
+                      </dl>
+                    </div>
+                  </div>
+
                   {student.skills?.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
                       {student.skills.map((skill) => (
@@ -220,13 +300,149 @@ export function StudentDetailsModal({
                       ))}
                     </div>
                   )}
+
                   {student.certifications?.length > 0 && (
-                    <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-                      <Award className="h-3.5 w-3.5 text-blue-700" />
-                      <span>
-                        {student.certifications.length} certification
-                        {student.certifications.length === 1 ? '' : 's'} listed
-                      </span>
+                    <div className="mt-3 border-t border-slate-100 pt-3">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        <Award className="h-3.5 w-3.5 text-blue-700" />
+                        Certifications ({student.certifications.length})
+                      </p>
+                      <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {student.certifications.map((cert, idx) => (
+                          <li
+                            key={`${cert.title || 'cert'}-${idx}`}
+                            className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
+                          >
+                            <p className="font-semibold text-slate-900">
+                              {cert.title || 'Untitled Certification'}
+                            </p>
+                            <p className="mt-0.5 text-slate-600">
+                              {[cert.issuingOrganization, cert.issueDate].filter(Boolean).join(' · ') || 'Details N/A'}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </section>
+
+                {/* Student Resume Viewer */}
+                <section className="rounded-xl border border-slate-200 p-4">
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <FileText className="h-3.5 w-3.5 text-blue-700" />
+                    Student Resume &amp; Version History
+                  </h3>
+
+                  {resumeLoading ? (
+                    <div className="mt-3 animate-pulse space-y-2">
+                      <div className="h-14 rounded-lg bg-slate-100" />
+                      <div className="h-10 rounded-lg bg-slate-100" />
+                    </div>
+                  ) : resumeError ? (
+                    <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{resumeError}</span>
+                        {onRetryResume && (
+                          <button
+                            type="button"
+                            onClick={onRetryResume}
+                            className="rounded bg-red-700 px-2.5 py-1 font-semibold text-white hover:bg-red-800"
+                          >
+                            Retry
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : !activeResume && resumeVersions.length === 0 ? (
+                    <p className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-xs text-slate-500">
+                      No resume uploaded by this student yet.
+                    </p>
+                  ) : (
+                    <div className="mt-3 space-y-3">
+                      {activeResume && (
+                        <div className="flex flex-col gap-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-sm font-semibold text-slate-900">
+                                {activeResume.originalFilename || 'resume.pdf'}
+                              </span>
+                              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-semibold text-blue-800">
+                                Active v{activeResume.versionNumber ?? 1}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-xs text-slate-600">
+                              {formatFileSize(activeResume.fileSize)} · Uploaded{' '}
+                              {formatDateTime(activeResume.uploadedAt)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(downloadingResumeKey)}
+                            onClick={() => onDownloadActiveResume?.(student.id, activeResume)}
+                            className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                          >
+                            {downloadingResumeKey === 'current' ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" />
+                            )}
+                            Download Active PDF
+                          </button>
+                        </div>
+                      )}
+
+                      {resumeVersions.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                            <History className="h-3.5 w-3.5 text-slate-400" />
+                            Version History ({resumeVersions.length})
+                          </p>
+                          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                            {resumeVersions.map((version) => {
+                              const versionKey = `version-${version.id}`;
+                              return (
+                                <div
+                                  key={version.id}
+                                  className="flex flex-col gap-2 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-semibold text-slate-900">
+                                        v{version.versionNumber ?? '?'}
+                                      </span>
+                                      <span className="truncate text-slate-700">
+                                        {version.originalFilename || 'resume.pdf'}
+                                      </span>
+                                      {version.active && (
+                                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                          ACTIVE
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-[11px] text-slate-500">
+                                      {formatFileSize(version.fileSize)} · Uploaded{' '}
+                                      {formatDateTime(version.uploadedAt)}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(downloadingResumeKey)}
+                                    onClick={() => onDownloadResumeVersion?.(student.id, version)}
+                                    className="inline-flex w-fit shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                                  >
+                                    {downloadingResumeKey === versionKey ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Download className="h-3 w-3" />
+                                    )}
+                                    Download PDF
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </section>
@@ -404,9 +620,44 @@ function InfoField({ label, value }) {
   return (
     <div>
       <dt className="text-xs text-slate-500">{label}</dt>
-      <dd className="mt-0.5 font-medium text-slate-900">
+      <dd className="mt-0.5 break-words font-medium text-slate-900">
         {value !== null && value !== undefined && value !== '' ? value : 'N/A'}
       </dd>
     </div>
   );
+}
+
+function LinkField({ label, url }) {
+  const safeUrl = typeof url === 'string' && /^https?:\/\//i.test(url.trim()) ? url.trim() : '';
+  return (
+    <div>
+      <dt className="text-xs text-slate-500">{label}</dt>
+      <dd className="mt-0.5 font-medium text-slate-900">
+        {safeUrl ? (
+          <a
+            href={safeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex max-w-full items-center gap-1 text-blue-700 hover:underline"
+          >
+            <span className="truncate">{safeUrl}</span>
+            <ExternalLink className="h-3 w-3 shrink-0" />
+          </a>
+        ) : (
+          <span className="text-slate-500">N/A</span>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+function formatEducationSummary(passingYear, percentage) {
+  const parts = [];
+  if (passingYear !== null && passingYear !== undefined && passingYear !== '') {
+    parts.push(String(passingYear));
+  }
+  if (percentage !== null && percentage !== undefined && percentage !== '') {
+    parts.push(`${percentage}%`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'N/A';
 }

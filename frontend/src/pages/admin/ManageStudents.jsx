@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { studentService } from '../../services/studentService';
-import { parseApiError } from '../../utils/apiError';
+import { resumeService } from '../../services/resumeService';
+import { parseApiError, parseBlobApiError } from '../../utils/apiError';
+import { extractDownloadFilename, triggerBlobDownload } from '../../features/resume/resumeUtils';
 import { canDeleteStudentsRole } from '../../utils/roleRoutes';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -69,6 +71,11 @@ export default function ManageStudents() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const [detailData, setDetailData] = useState(null);
+  const [resumeLoading, setResumeLoading] = useState(false);
+  const [resumeError, setResumeError] = useState('');
+  const [activeResume, setActiveResume] = useState(null);
+  const [resumeVersions, setResumeVersions] = useState([]);
+  const [downloadingResumeKey, setDownloadingResumeKey] = useState('');
   const [busyAction, setBusyAction] = useState('');
   const [moderationError, setModerationError] = useState('');
 
@@ -124,6 +131,45 @@ export default function ManageStudents() {
     loadStudents();
   }, [loadStudents]);
 
+  const fetchStudentResume = useCallback(async (studentId) => {
+    setResumeLoading(true);
+    setResumeError('');
+    try {
+      const [currentResult, historyResult] = await Promise.allSettled([
+        resumeService.getStudentCurrentResumeByAdmin(studentId),
+        resumeService.getStudentResumeVersionsByAdmin(studentId),
+      ]);
+
+      let nextActive = null;
+      let nextVersions = [];
+      let firstError = null;
+
+      if (currentResult.status === 'fulfilled') {
+        nextActive = currentResult.value || null;
+      } else if (currentResult.reason?.response?.status !== 404) {
+        firstError = currentResult.reason;
+      }
+
+      if (historyResult.status === 'fulfilled') {
+        nextVersions = historyResult.value?.versions || [];
+      } else if (historyResult.reason?.response?.status !== 404) {
+        firstError = firstError || historyResult.reason;
+      }
+
+      if (firstError) {
+        const parsed = parseApiError(firstError, 'Unable to load student resume information');
+        setResumeError(parsed.message);
+        setActiveResume(null);
+        setResumeVersions([]);
+      } else {
+        setActiveResume(nextActive);
+        setResumeVersions(nextVersions);
+      }
+    } finally {
+      setResumeLoading(false);
+    }
+  }, []);
+
   const fetchStudentDetails = useCallback(async (studentId) => {
     setDetailLoading(true);
     setDetailError('');
@@ -142,8 +188,52 @@ export default function ManageStudents() {
   const handleOpenDetails = (studentId) => {
     setSelectedStudentId(studentId);
     setModerationError('');
+    setActiveResume(null);
+    setResumeVersions([]);
+    setResumeError('');
     setDetailOpen(true);
     fetchStudentDetails(studentId);
+    fetchStudentResume(studentId);
+  };
+
+  const handleDownloadActiveResume = async (studentId, resumeMeta) => {
+    setDownloadingResumeKey('current');
+    setResumeError('');
+    try {
+      const response = await resumeService.downloadStudentResumeByAdmin(studentId);
+      const filename = extractDownloadFilename(
+        response.headers,
+        resumeMeta?.originalFilename || `student-${studentId}-resume.pdf`
+      );
+      triggerBlobDownload(response.data, filename);
+    } catch (err) {
+      const parsed = await parseBlobApiError(err, 'Unable to download student active resume');
+      setResumeError(parsed.message);
+    } finally {
+      setDownloadingResumeKey('');
+    }
+  };
+
+  const handleDownloadResumeVersion = async (studentId, version) => {
+    if (!version?.id) return;
+    setDownloadingResumeKey(`version-${version.id}`);
+    setResumeError('');
+    try {
+      const response = await resumeService.downloadStudentResumeVersionByAdmin(
+        studentId,
+        version.id
+      );
+      const filename = extractDownloadFilename(
+        response.headers,
+        version.originalFilename || `student-${studentId}-v${version.versionNumber || version.id}.pdf`
+      );
+      triggerBlobDownload(response.data, filename);
+    } catch (err) {
+      const parsed = await parseBlobApiError(err, 'Unable to download resume version');
+      setResumeError(parsed.message);
+    } finally {
+      setDownloadingResumeKey('');
+    }
   };
 
   const handleOpenCreateModal = () => {
@@ -672,13 +762,24 @@ export default function ManageStudents() {
         canDelete={canDeleteStudents}
         busyAction={busyAction}
         moderationError={moderationError}
+        resumeLoading={resumeLoading}
+        resumeError={resumeError}
+        activeResume={activeResume}
+        resumeVersions={resumeVersions}
+        downloadingResumeKey={downloadingResumeKey}
         onClose={() => {
           setDetailOpen(false);
           setSelectedStudentId(null);
           setDetailData(null);
+          setActiveResume(null);
+          setResumeVersions([]);
+          setResumeError('');
           setModerationError('');
         }}
         onRetry={() => selectedStudentId && fetchStudentDetails(selectedStudentId)}
+        onRetryResume={() => selectedStudentId && fetchStudentResume(selectedStudentId)}
+        onDownloadActiveResume={handleDownloadActiveResume}
+        onDownloadResumeVersion={handleDownloadResumeVersion}
         onEditStudent={(st) => handleOpenEditModal(st)}
         onUpdateVerification={handleUpdateVerification}
         onUpdatePlacementStatus={handleUpdatePlacementStatus}

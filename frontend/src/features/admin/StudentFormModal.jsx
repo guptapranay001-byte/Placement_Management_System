@@ -1,5 +1,16 @@
-import { useEffect, useState } from 'react';
-import { GraduationCap, AlertTriangle, Loader2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  GraduationCap,
+  AlertTriangle,
+  Loader2,
+  Search,
+  UserCheck,
+  Lock,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import { studentService } from '../../services/studentService';
+import { parseApiError } from '../../utils/apiError';
 import { PersonalContactSection } from '../student/PersonalContactSection';
 import { AcademicDetailsSection } from '../student/AcademicDetailsSection';
 import { EducationDetailsSection } from '../student/EducationDetailsSection';
@@ -10,9 +21,11 @@ import {
 } from '../student/profileFormUtils';
 import {
   applyLockedAcademicValues,
+  buildUnprofiledStudentParams,
   resolveStudentAcademicLocks,
   validateAdminUserId,
 } from './adminUtils';
+import { FOUNDATION_BRANCH_OPTIONS } from './branchAdminUtils';
 
 export function StudentFormModal({
   open,
@@ -42,6 +55,14 @@ export function StudentFormModal({
   const [clientErrors, setClientErrors] = useState({});
   const [formError, setFormError] = useState('');
 
+  // Unprofiled STUDENT user selector state (create mode only)
+  const [unprofiledSearch, setUnprofiledSearch] = useState('');
+  const [unprofiledBranchFilter, setUnprofiledBranchFilter] = useState('');
+  const [unprofiledUsers, setUnprofiledUsers] = useState([]);
+  const [unprofiledLoading, setUnprofiledLoading] = useState(false);
+  const [unprofiledError, setUnprofiledError] = useState('');
+  const [selectedUnprofiledUser, setSelectedUnprofiledUser] = useState(null);
+
   useEffect(() => {
     if (!open) return;
     if (isEdit && initialStudent) {
@@ -64,9 +85,46 @@ export function StudentFormModal({
       setSkillsText('');
       setPreservedCerts([]);
     }
+    setUnprofiledSearch('');
+    setUnprofiledBranchFilter('');
+    setUnprofiledUsers([]);
+    setUnprofiledError('');
+    setSelectedUnprofiledUser(null);
     setClientErrors({});
     setFormError('');
   }, [open, isEdit, initialStudent, academicLocks.isLocked, academicLocks.lockedInstitutionName, academicLocks.lockedBranch]);
+
+  const fetchUnprofiledUsers = useCallback(async () => {
+    if (!open || isEdit) return;
+    setUnprofiledLoading(true);
+    setUnprofiledError('');
+    try {
+      const params = buildUnprofiledStudentParams({
+        page: 0,
+        size: 20,
+        sort: 'createdAt,desc',
+        search: unprofiledSearch,
+        branch: unprofiledBranchFilter,
+        isBranchAdmin,
+      });
+      const response = await studentService.listUnprofiledUsers(params);
+      setUnprofiledUsers(response?.content || []);
+    } catch (err) {
+      const parsed = parseApiError(err, 'Unable to load unprofiled student accounts');
+      setUnprofiledError(parsed.message);
+      setUnprofiledUsers([]);
+    } finally {
+      setUnprofiledLoading(false);
+    }
+  }, [open, isEdit, unprofiledSearch, unprofiledBranchFilter, isBranchAdmin]);
+
+  useEffect(() => {
+    if (!open || isEdit) return undefined;
+    const timer = setTimeout(() => {
+      fetchUnprofiledUsers();
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [open, isEdit, fetchUnprofiledUsers]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -107,8 +165,34 @@ export function StudentFormModal({
     });
   };
 
+  const handleSelectUnprofiledUser = (candidate) => {
+    if (!candidate) return;
+    setSelectedUnprofiledUser(candidate);
+    setUserId(String(candidate.userId));
+    setClientErrors((prev) => {
+      if (!prev.userId) return prev;
+      const next = { ...prev };
+      delete next.userId;
+      return next;
+    });
+    if (!academicLocks.isLocked) {
+      setForm((prev) => ({
+        ...prev,
+        academicDetails: {
+          ...prev.academicDetails,
+          branch: candidate.branch || prev.academicDetails.branch,
+          collegeName:
+            candidate.institution === 'JECRC_FOUNDATION' && !prev.academicDetails.collegeName
+              ? 'JECRC Foundation'
+              : prev.academicDetails.collegeName,
+        },
+      }));
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setFormError('');
 
     const localErrors = {};
@@ -221,32 +305,159 @@ export function StudentFormModal({
               )}
 
               {!isEdit && (
-                <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <label className="block text-sm font-medium text-slate-700">
-                    Registered Student User ID <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    placeholder="Enter existing STUDENT account user ID (e.g. 2)"
-                    value={userId}
-                    onChange={(e) => {
-                      setUserId(e.target.value);
-                      setClientErrors((prev) => {
-                        if (!prev.userId) return prev;
-                        const next = { ...prev };
-                        delete next.userId;
-                        return next;
-                      });
-                    }}
-                    className="mt-1 w-full max-w-sm rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                  <p className="mt-1 text-xs text-slate-500">
-                    The backend links student records to an existing registered user account with STUDENT role.
-                  </p>
-                  {mergedErrors.userId && (
-                    <p className="mt-1 text-xs text-red-600">{mergedErrors.userId}</p>
+                <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Select Registered Student Account <span className="text-red-500">*</span>
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Search registered STUDENT accounts without an existing profile, or enter a user ID manually.
+                      </p>
+                    </div>
+                    {isBranchAdmin && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                        <Lock className="h-3 w-3" />
+                        Branch Locked: {academicLocks.lockedBranch || 'Assigned'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className={isBranchAdmin ? 'sm:col-span-3' : 'sm:col-span-2'}>
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                        <input
+                          type="text"
+                          aria-label="Search unprofiled student accounts"
+                          placeholder="Search by student name or email..."
+                          value={unprofiledSearch}
+                          onChange={(e) => setUnprofiledSearch(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {!isBranchAdmin && (
+                      <div>
+                        <select
+                          aria-label="Filter unprofiled students by branch"
+                          value={unprofiledBranchFilter}
+                          onChange={(e) => setUnprofiledBranchFilter(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        >
+                          <option value="">All Branches</option>
+                          {FOUNDATION_BRANCH_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.value}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  {unprofiledLoading ? (
+                    <div className="animate-pulse space-y-2">
+                      <div className="h-10 rounded-lg bg-slate-100" />
+                      <div className="h-10 rounded-lg bg-slate-100" />
+                    </div>
+                  ) : unprofiledError ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
+                      <span>{unprofiledError}</span>
+                      <button
+                        type="button"
+                        onClick={fetchUnprofiledUsers}
+                        className="inline-flex items-center gap-1 rounded bg-red-700 px-2.5 py-1 font-semibold text-white hover:bg-red-800"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Retry
+                      </button>
+                    </div>
+                  ) : unprofiledUsers.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-xs text-slate-500">
+                      No unprofiled STUDENT accounts found for the current filter.
+                    </p>
+                  ) : (
+                    <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                      {unprofiledUsers.map((candidate) => {
+                        const isSelected = String(candidate.userId) === String(userId).trim();
+                        return (
+                          <button
+                            key={candidate.userId}
+                            type="button"
+                            onClick={() => handleSelectUnprofiledUser(candidate)}
+                            className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-xs transition ${
+                              isSelected
+                                ? 'bg-blue-50 text-blue-900'
+                                : 'bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-slate-900">
+                                {candidate.fullName}
+                              </p>
+                              <p className="truncate text-[11px] text-slate-500">
+                                {candidate.email}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              {candidate.branch && (
+                                <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                                  {candidate.branch}
+                                </span>
+                              )}
+                              <span className="font-mono text-[11px] text-slate-500">
+                                #{candidate.userId}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
+
+                  {selectedUnprofiledUser && (
+                    <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                      <UserCheck className="h-4 w-4 shrink-0 text-emerald-700" />
+                      <span>
+                        Selected: <strong>{selectedUnprofiledUser.fullName}</strong> (
+                        {selectedUnprofiledUser.email}) · User ID #{selectedUnprofiledUser.userId}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="border-t border-slate-100 pt-3">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Registered Student User ID (auto-filled or manual) <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      placeholder="Enter existing STUDENT account user ID (e.g. 2)"
+                      value={userId}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setUserId(nextVal);
+                        if (
+                          selectedUnprofiledUser &&
+                          String(selectedUnprofiledUser.userId) !== String(nextVal).trim()
+                        ) {
+                          setSelectedUnprofiledUser(null);
+                        }
+                        setClientErrors((prev) => {
+                          if (!prev.userId) return prev;
+                          const next = { ...prev };
+                          delete next.userId;
+                          return next;
+                        });
+                      }}
+                      className="mt-1 w-full max-w-sm rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                    {mergedErrors.userId && (
+                      <p className="mt-1 text-xs text-red-600">{mergedErrors.userId}</p>
+                    )}
+                  </div>
                 </section>
               )}
 

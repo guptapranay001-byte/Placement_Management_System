@@ -59,13 +59,14 @@ Error responses use `ApiErrorResponse`:
 | `PATCH` | `/api/v1/students/me/skills` | `STUDENT` | Update skills list |
 | `PATCH` | `/api/v1/students/me/certifications` | `STUDENT` | Update certifications list |
 | `GET` | `/api/v1/students/me/completion` | `STUDENT` | Retrieve profile completion breakdown (`0–100%`) |
-| `POST` | `/api/v1/students` | `SUPER_ADMIN` | Create student profile linked to an existing `STUDENT` user |
-| `GET` | `/api/v1/students` | `SUPER_ADMIN` | List and filter students with pagination |
-| `GET` | `/api/v1/students/{studentId}` | `SUPER_ADMIN` | Retrieve full student profile by student ID |
-| `PUT` | `/api/v1/students/{studentId}` | `SUPER_ADMIN` | Admin update of student profile |
-| `PATCH` | `/api/v1/students/{studentId}/verification` | `SUPER_ADMIN` | Verify or reject student profile (`PENDING`, `VERIFIED`, `REJECTED`) |
-| `PATCH` | `/api/v1/students/{studentId}/placement-status` | `SUPER_ADMIN` | Update placement status (`UNPLACED`, `PLACED`, `OPTED_OUT`) |
-| `DELETE` | `/api/v1/students/{studentId}` | `SUPER_ADMIN` | Delete a student profile record |
+| `POST` | `/api/v1/students` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Create student profile linked to an existing `STUDENT` user (branch-scoped for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/students` | `SUPER_ADMIN`, `BRANCH_ADMIN` | List and filter students with pagination (branch-scoped for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/students/unprofiled-users` | `SUPER_ADMIN`, `BRANCH_ADMIN` | List registered `STUDENT` users without a student profile (branch-scoped for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/students/{studentId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Retrieve full student profile by student ID (branch-scoped for `BRANCH_ADMIN`) |
+| `PUT` | `/api/v1/students/{studentId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Admin update of student profile (branch-scoped for `BRANCH_ADMIN`) |
+| `PATCH` | `/api/v1/students/{studentId}/verification` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Verify or reject student profile (`PENDING`, `VERIFIED`, `REJECTED`; branch-scoped for `BRANCH_ADMIN`) |
+| `PATCH` | `/api/v1/students/{studentId}/placement-status` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Update placement status (`UNPLACED`, `PLACED`, `OPTED_OUT`; branch-scoped for `BRANCH_ADMIN`) |
+| `DELETE` | `/api/v1/students/{studentId}` | `SUPER_ADMIN` | Delete a student profile record (`SUPER_ADMIN` only) |
 
 ### Example Payloads
 
@@ -306,6 +307,43 @@ Response (`200 OK`):
     "last": true
   },
   "timestamp": "2026-12-17T13:10:00Z"
+}
+```
+
+#### 6A. Admin List Unprofiled Student Users (`GET /api/v1/students/unprofiled-users`)
+- **Required Role**: `SUPER_ADMIN` or `BRANCH_ADMIN`.
+- **Branch Isolation**:
+  - `SUPER_ADMIN` may query across all eight official JECRC Foundation branches (`CSE`, `IT`, `CSAI`, `ME`, `CE`, `EE`, `AIDS`, `ECE`) or filter by a specific `branch`.
+  - `BRANCH_ADMIN` is restricted strictly to their assigned department branch; explicit requests for another branch return `403 Forbidden`.
+- **Query Parameters (all optional)**:
+  - `branch`: Official branch code (`CSE`, `IT`, `CSAI`, `ME`, `CE`, `EE`, `AIDS`, `ECE`).
+  - `search`: Case-insensitive partial match against `fullName` or `email`.
+  - `page`, `size` (default `20`), `sort` (default `createdAt,desc`; allowed sort fields: `id`, `fullName`, `email`, `institution`, `branch`, `createdAt` — invalid fields return `400 Bad Request`).
+- **Behavior**: Returns only users with role `STUDENT` who do not yet have a record in `students` (`COMPANY` and admin accounts are excluded). Safe summary omits password hashes, JWTs, and refresh tokens.
+
+Response (`200 OK`):
+```json
+{
+  "success": true,
+  "message": "Unprofiled student users fetched successfully",
+  "data": {
+    "content": [
+      {
+        "userId": 14,
+        "fullName": "Rohan Mehta",
+        "email": "rohan.mehta.it27@jecrc.ac.in",
+        "institution": "JECRC_FOUNDATION",
+        "branch": "IT",
+        "createdAt": "2026-12-20T14:20:00"
+      }
+    ],
+    "page": 0,
+    "size": 20,
+    "totalElements": 1,
+    "totalPages": 1,
+    "last": true
+  },
+  "timestamp": "2026-12-20T08:50:00Z"
 }
 ```
 
@@ -586,11 +624,16 @@ Response (`200 OK`):
 | `GET` | `/api/v1/resumes/me/versions` | `STUDENT` | List resume version history |
 | `GET` | `/api/v1/resumes/me/versions/{versionId}/download` | `STUDENT` | Download a previous or current resume version owned by the student |
 | `DELETE` | `/api/v1/resumes/me` | `STUDENT` | Delete current active resume metadata and stored file |
-| `GET` | `/api/v1/resumes/students/{studentId}` | `SUPER_ADMIN` | View a student's active resume metadata |
-| `GET` | `/api/v1/resumes/students/{studentId}/versions` | `SUPER_ADMIN` | View a student's resume version history |
-| `GET` | `/api/v1/resumes/students/{studentId}/download` | `SUPER_ADMIN` | Download a student's current active resume PDF |
-| `GET` | `/api/v1/resumes/students/{studentId}/versions/{versionId}/download` | `SUPER_ADMIN` | Download a specific resume version belonging to a student |
-| `DELETE` | `/api/v1/resumes/students/{studentId}` | `SUPER_ADMIN` | Delete all stored resumes and metadata for a student |
+| `GET` | `/api/v1/resumes/students/{studentId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | View a student's active resume metadata (same-branch only for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/resumes/students/{studentId}/versions` | `SUPER_ADMIN`, `BRANCH_ADMIN` | View a student's resume version history (same-branch only for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/resumes/students/{studentId}/download` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Download a student's current active resume PDF (same-branch only for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/resumes/students/{studentId}/versions/{versionId}/download` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Download a specific resume version belonging to a student (same-branch only for `BRANCH_ADMIN`) |
+| `DELETE` | `/api/v1/resumes/students/{studentId}` | `SUPER_ADMIN` | Delete all stored resumes and metadata for a student (`SUPER_ADMIN` only) |
+
+> **Admin Resume Access & Branch Isolation Rules**:
+> - `BRANCH_ADMIN` can read metadata, list version history, and download active or historical resume PDFs **only** for students belonging to their assigned department branch. Cross-branch requests are rejected with `403 Forbidden` before checking resume existence.
+> - Versioned downloads (`GET /api/v1/resumes/students/{studentId}/versions/{versionId}/download`) verify that `versionId` belongs to the requested `studentId` (`404 Not Found` on mismatch).
+> - `DELETE /api/v1/resumes/students/{studentId}` remains strictly `SUPER_ADMIN`-only (`403 Forbidden` for `BRANCH_ADMIN`).
 
 ### Example Payloads
 

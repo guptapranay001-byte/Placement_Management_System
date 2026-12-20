@@ -140,6 +140,25 @@ public class StudentController {
         return ResponseEntity.ok(ApiResponse.ok("Students fetched successfully", students));
     }
 
+    @GetMapping("/unprofiled-users")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
+    @Operation(summary = "Admin: list registered STUDENT users who do not yet have a student profile")
+    public ResponseEntity<ApiResponse<PagedResponse<UnprofiledStudentUserResponse>>> listUnprofiledStudentUsers(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) String branch,
+            @RequestParam(required = false) String search,
+            @ParameterObject
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        PagedResponse<UnprofiledStudentUserResponse> users = studentService.listUnprofiledStudentUsers(
+                principal.getId(),
+                branch,
+                search,
+                pageable
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Unprofiled student users fetched successfully", users));
+    }
+
     @GetMapping("/{studentId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: fetch full student profile by student ID")

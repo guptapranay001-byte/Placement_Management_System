@@ -36,4 +36,13 @@ export const resumeService = {
 
   downloadStudentResumeByAdmin: (studentId, config = {}) =>
     downloadBlob(`/resumes/students/${studentId}/download`, config),
+
+  getStudentCurrentResumeByAdmin: (studentId) =>
+    api.get(`/resumes/students/${studentId}`).then((res) => res.data.data),
+
+  getStudentResumeVersionsByAdmin: (studentId) =>
+    api.get(`/resumes/students/${studentId}/versions`).then((res) => res.data.data),
+
+  downloadStudentResumeVersionByAdmin: (studentId, versionId, config = {}) =>
+    downloadBlob(`/resumes/students/${studentId}/versions/${versionId}/download`, config),
 };

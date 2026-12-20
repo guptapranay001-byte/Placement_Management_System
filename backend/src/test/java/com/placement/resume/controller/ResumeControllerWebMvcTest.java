@@ -172,7 +172,7 @@ class ResumeControllerWebMvcTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
                 .andExpect(status().isForbidden());
 
-        when(resumeService.downloadCurrentResumeByStudentId(5L))
+        when(resumeService.downloadCurrentResumeByStudentId(1L, 5L))
                 .thenReturn(new ResumeDownloadPayload(
                         new ByteArrayResource(PDF_BYTES), "student5.pdf", MediaType.APPLICATION_PDF_VALUE, PDF_BYTES.length
                 ));
@@ -182,7 +182,7 @@ class ResumeControllerWebMvcTest {
                 .andExpect(content().contentType(MediaType.APPLICATION_PDF))
                 .andExpect(content().bytes(PDF_BYTES));
 
-        when(resumeService.downloadVersionByStudentId(5L, 77L))
+        when(resumeService.downloadVersionByStudentId(1L, 5L, 77L))
                 .thenThrow(new ResourceNotFoundException("Resume file is missing from storage"));
         mockMvc.perform(get("/api/v1/resumes/students/5/versions/77/download")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
@@ -192,6 +192,73 @@ class ResumeControllerWebMvcTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
+    }
+
+    @Test
+    void branchAdminResumeEndpoints_allowReadsAndDownloads_blockCrossBranchAndDelete_andRejectUnauthenticated()
+            throws Exception {
+        // Unauthenticated access returns 401
+        mockMvc.perform(get("/api/v1/resumes/students/5")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/resumes/students/5/versions")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/resumes/students/5/download")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/resumes/students/5/versions/77/download")).andExpect(status().isUnauthorized());
+        mockMvc.perform(delete("/api/v1/resumes/students/5")).andExpect(status().isUnauthorized());
+
+        mockBearerAuth(2L, "branch.it@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
+
+        ResumeResponse activeMeta = ResumeResponse.builder()
+                .id(77L)
+                .studentId(5L)
+                .originalFilename("it_student.pdf")
+                .versionNumber(1)
+                .active(true)
+                .build();
+        when(resumeService.getCurrentResumeByStudentId(2L, 5L)).thenReturn(activeMeta);
+        mockMvc.perform(get("/api/v1/resumes/students/5")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.originalFilename").value("it_student.pdf"));
+
+        when(resumeService.getVersionHistoryByStudentId(2L, 5L))
+                .thenReturn(ResumeVersionHistoryResponse.builder()
+                        .studentId(5L)
+                        .activeVersionNumber(1)
+                        .totalVersions(1)
+                        .versions(List.of(activeMeta))
+                        .build());
+        mockMvc.perform(get("/api/v1/resumes/students/5/versions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalVersions").value(1));
+
+        when(resumeService.downloadCurrentResumeByStudentId(2L, 5L))
+                .thenReturn(new ResumeDownloadPayload(
+                        new ByteArrayResource(PDF_BYTES), "it_student.pdf", MediaType.APPLICATION_PDF_VALUE, PDF_BYTES.length
+                ));
+        mockMvc.perform(get("/api/v1/resumes/students/5/download")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(PDF_BYTES));
+
+        when(resumeService.downloadVersionByStudentId(2L, 5L, 77L))
+                .thenReturn(new ResumeDownloadPayload(
+                        new ByteArrayResource(PDF_BYTES), "it_student_v1.pdf", MediaType.APPLICATION_PDF_VALUE, PDF_BYTES.length
+                ));
+        mockMvc.perform(get("/api/v1/resumes/students/5/versions/77/download")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(PDF_BYTES));
+
+        when(resumeService.getCurrentResumeByStudentId(2L, 9L))
+                .thenThrow(new ForbiddenOperationException("Access denied"));
+        mockMvc.perform(get("/api/v1/resumes/students/9")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
+        // BRANCH_ADMIN cannot delete student resumes
+        mockMvc.perform(delete("/api/v1/resumes/students/5")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
     }
 
     private void mockBearerAuth(Long userId, String email, UserRole role, String token) {

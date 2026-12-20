@@ -125,3 +125,21 @@ export function applyLockedAcademicValues(academicDetails = {}, locks = {}) {
     branch: locks.lockedBranch || academicDetails.branch,
   };
 }
+
+export function buildUnprofiledStudentParams({
+  page = 0,
+  size = 20,
+  sort = 'createdAt,desc',
+  search = '',
+  branch = '',
+  isBranchAdmin = false,
+} = {}) {
+  const params = { page, size, sort };
+  if (search?.trim()) {
+    params.search = search.trim();
+  }
+  if (!isBranchAdmin && branch?.trim()) {
+    params.branch = branch.trim();
+  }
+  return params;
+}

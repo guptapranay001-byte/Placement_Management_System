@@ -1,5 +1,8 @@
 package com.placement.resume.service;
 
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
+import com.placement.auth.entity.UserRole;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
@@ -11,6 +14,9 @@ import com.placement.resume.dto.ResumeResponse;
 import com.placement.resume.dto.ResumeVersionHistoryResponse;
 import com.placement.resume.entity.Resume;
 import com.placement.resume.repository.ResumeRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.Student;
 import com.placement.student.repository.StudentRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +56,9 @@ class ResumeServiceTest {
     @Mock
     private StudentRepository studentRepository;
 
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
+
     private ResumeStorageService storageService;
     private ResumeService resumeService;
     private Student studentA;
@@ -64,16 +73,33 @@ class ResumeServiceTest {
         ResumeFileValidator validator = new ResumeFileValidator(properties);
         storageService = new ResumeStorageService(properties);
         ResumeMapper mapper = new ResumeMapper();
+        BranchAccessService branchAccessService = new BranchAccessService(adminScopeResolver);
 
         resumeService = new ResumeService(
-                resumeRepository, studentRepository, validator, storageService, mapper
+                resumeRepository, studentRepository, validator, storageService, mapper, branchAccessService
         );
+
+        User userA = new User();
+        userA.setId(100L);
+        userA.setEmail("student.it27@jecrc.ac.in");
+        userA.setRole(UserRole.STUDENT);
+        userA.setBranch(DepartmentBranch.IT);
 
         studentA = new Student();
         studentA.setId(10L);
+        studentA.setUser(userA);
+        studentA.setBranch("IT");
+
+        User userB = new User();
+        userB.setId(200L);
+        userB.setEmail("student.cse27@jecrc.ac.in");
+        userB.setRole(UserRole.STUDENT);
+        userB.setBranch(DepartmentBranch.CSE);
 
         studentB = new Student();
         studentB.setId(20L);
+        studentB.setUser(userB);
+        studentB.setBranch("CSE");
     }
 
     @Test
@@ -261,10 +287,11 @@ class ResumeServiceTest {
 
         ResumeStorageService.StoredResumeFile v1 = storageService.storePdf(10L, VALID_PDF_BYTES);
         active.setStorageKey(v1.storageKey());
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
         when(studentRepository.existsById(10L)).thenReturn(true);
         when(resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(10L)).thenReturn(List.of(active));
 
-        resumeService.deleteAllResumesByStudentId(10L);
+        resumeService.deleteAllResumesByStudentId(1L, 10L);
 
         verify(resumeRepository).deleteAllInBatch(List.of(active));
         assertThat(Files.exists(v1.absolutePath())).isFalse();
@@ -295,5 +322,68 @@ class ResumeServiceTest {
         ResumeVersionHistoryResponse history = resumeService.getVersionHistoryForStudent(100L);
         assertThat(history.getActiveVersionNumber()).isEqualTo(2);
         assertThat(history.getTotalVersions()).isEqualTo(1);
+    }
+
+    @Test
+    void adminResumeAccess_enforcesBranchIsolationAndSuperAdminOnlyDelete() {
+        AdminScope superScope = new AdminScope(1L, UserRole.SUPER_ADMIN, null);
+        AdminScope itScope = new AdminScope(2L, UserRole.BRANCH_ADMIN, DepartmentBranch.IT);
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(adminScopeResolver.resolveForUser(2L)).thenReturn(itScope);
+
+        ResumeStorageService.StoredResumeFile storedA = storageService.storePdf(10L, VALID_PDF_BYTES);
+        Resume resumeA = new Resume();
+        resumeA.setId(101L);
+        resumeA.setStudent(studentA);
+        resumeA.setStorageKey(storedA.storageKey());
+        resumeA.setOriginalFilename("it_cv.pdf");
+        resumeA.setContentType(MediaType.APPLICATION_PDF_VALUE);
+        resumeA.setFileSize((long) VALID_PDF_BYTES.length);
+        resumeA.setVersionNumber(1);
+        resumeA.setActive(true);
+
+        Resume resumeB = new Resume();
+        resumeB.setId(202L);
+        resumeB.setStudent(studentB);
+        resumeB.setStorageKey("student-20/cse.pdf");
+        resumeB.setOriginalFilename("cse_cv.pdf");
+        resumeB.setContentType(MediaType.APPLICATION_PDF_VALUE);
+        resumeB.setFileSize((long) VALID_PDF_BYTES.length);
+        resumeB.setVersionNumber(1);
+        resumeB.setActive(true);
+
+        when(studentRepository.findDetailedById(10L)).thenReturn(Optional.of(studentA));
+        when(studentRepository.findDetailedById(20L)).thenReturn(Optional.of(studentB));
+        when(resumeRepository.findByStudentIdAndActiveTrue(10L)).thenReturn(Optional.of(resumeA));
+        when(resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(10L)).thenReturn(List.of(resumeA));
+        when(resumeRepository.findDetailedById(101L)).thenReturn(Optional.of(resumeA));
+        when(resumeRepository.findDetailedById(202L)).thenReturn(Optional.of(resumeB));
+
+        // Same-branch BRANCH_ADMIN succeeds for metadata, versions, and downloads
+        assertThat(resumeService.getCurrentResumeByStudentId(2L, 10L).getOriginalFilename()).isEqualTo("it_cv.pdf");
+        assertThat(resumeService.getVersionHistoryByStudentId(2L, 10L).getTotalVersions()).isEqualTo(1);
+        assertThat(resumeService.downloadCurrentResumeByStudentId(2L, 10L).originalFilename()).isEqualTo("it_cv.pdf");
+        assertThat(resumeService.downloadVersionByStudentId(2L, 10L, 101L).originalFilename()).isEqualTo("it_cv.pdf");
+
+        // Version belonging to another student is rejected even for authorized studentId
+        assertThatThrownBy(() -> resumeService.downloadVersionByStudentId(2L, 10L, 202L))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        // Cross-branch BRANCH_ADMIN rejected on all read/download operations
+        assertThatThrownBy(() -> resumeService.getCurrentResumeByStudentId(2L, 20L))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> resumeService.getVersionHistoryByStudentId(2L, 20L))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> resumeService.downloadCurrentResumeByStudentId(2L, 20L))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> resumeService.downloadVersionByStudentId(2L, 20L, 202L))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        // BRANCH_ADMIN cannot delete resumes; SUPER_ADMIN can read across branches
+        assertThatThrownBy(() -> resumeService.deleteAllResumesByStudentId(2L, 10L))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        when(resumeRepository.findByStudentIdAndActiveTrue(20L)).thenReturn(Optional.of(resumeB));
+        assertThat(resumeService.getCurrentResumeByStudentId(1L, 20L).getOriginalFilename()).isEqualTo("cse_cv.pdf");
     }
 }

@@ -103,47 +103,60 @@ public class ResumeController {
     }
 
     @GetMapping("/students/{studentId}")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: fetch a student's current active resume metadata")
-    public ResponseEntity<ApiResponse<ResumeResponse>> getStudentCurrentResume(@PathVariable Long studentId) {
-        ResumeResponse resume = resumeService.getCurrentResumeByStudentId(studentId);
+    public ResponseEntity<ApiResponse<ResumeResponse>> getStudentCurrentResume(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long studentId
+    ) {
+        ResumeResponse resume = resumeService.getCurrentResumeByStudentId(principal.getId(), studentId);
         return ResponseEntity.ok(ApiResponse.ok("Student active resume fetched", resume));
     }
 
     @GetMapping("/students/{studentId}/versions")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: fetch a student's resume version history")
     public ResponseEntity<ApiResponse<ResumeVersionHistoryResponse>> getStudentVersionHistory(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long studentId
     ) {
-        ResumeVersionHistoryResponse history = resumeService.getVersionHistoryByStudentId(studentId);
+        ResumeVersionHistoryResponse history = resumeService.getVersionHistoryByStudentId(principal.getId(), studentId);
         return ResponseEntity.ok(ApiResponse.ok("Student resume version history fetched", history));
     }
 
     @GetMapping("/students/{studentId}/download")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: download a student's current active resume PDF")
-    public ResponseEntity<Resource> downloadStudentCurrentResume(@PathVariable Long studentId) {
-        ResumeDownloadPayload payload = resumeService.downloadCurrentResumeByStudentId(studentId);
+    public ResponseEntity<Resource> downloadStudentCurrentResume(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long studentId
+    ) {
+        ResumeDownloadPayload payload = resumeService.downloadCurrentResumeByStudentId(principal.getId(), studentId);
         return toDownloadResponse(payload);
     }
 
     @GetMapping("/students/{studentId}/versions/{versionId}/download")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: download a specific resume version belonging to a student")
     public ResponseEntity<Resource> downloadStudentVersion(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long studentId,
             @PathVariable Long versionId
     ) {
-        ResumeDownloadPayload payload = resumeService.downloadVersionByStudentId(studentId, versionId);
+        ResumeDownloadPayload payload = resumeService.downloadVersionByStudentId(
+                principal.getId(), studentId, versionId
+        );
         return toDownloadResponse(payload);
     }
 
     @DeleteMapping("/students/{studentId}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: delete all resume versions belonging to a student")
-    public ResponseEntity<ApiResponse<Void>> deleteStudentResumes(@PathVariable Long studentId) {
-        resumeService.deleteAllResumesByStudentId(studentId);
+    public ResponseEntity<ApiResponse<Void>> deleteStudentResumes(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long studentId
+    ) {
+        resumeService.deleteAllResumesByStudentId(principal.getId(), studentId);
         return ResponseEntity.ok(ApiResponse.ok("Student resumes deleted successfully", null));
     }
 

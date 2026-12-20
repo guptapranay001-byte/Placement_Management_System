@@ -20,6 +20,7 @@ import com.placement.student.entity.VerificationStatus;
 import com.placement.student.repository.StudentRepository;
 import com.placement.student.repository.StudentSpecifications;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -58,6 +59,21 @@ public class StudentService {
             "user.email"
     );
 
+    private static final String ALLOWED_SORT_LIST =
+            "id, enrollmentNumber, collegeName, course, branch, currentSemester, graduationYear, cgpa, activeBacklogs, verificationStatus, placementStatus, profileCompletionPercentage, createdAt, updatedAt, user.fullName, user.email";
+
+    private static final Set<String> ALLOWED_UNPROFILED_USER_SORT_PROPERTIES = Set.of(
+            "id",
+            "fullName",
+            "email",
+            "institution",
+            "branch",
+            "createdAt"
+    );
+
+    private static final String ALLOWED_UNPROFILED_USER_SORT_LIST =
+            "id, fullName, email, institution, branch, createdAt";
+
     private final StudentRepository studentRepository;
     private final UserAccountLookupService userAccountLookupService;
     private final ProfileCompletionCalculator completionCalculator;
@@ -66,7 +82,7 @@ public class StudentService {
 
     @Transactional
     public StudentProfileResponse createOwnProfile(Long userId, StudentProfileRequest request) {
-        User user = userAccountLookupService.getRequiredUser(userId);
+        User user = userAccountLookupService.getRequiredUserForUpdate(userId);
         if (user.getRole() != UserRole.STUDENT) {
             throw new ForbiddenOperationException("Only users with STUDENT role can create a student profile");
         }
@@ -76,7 +92,7 @@ public class StudentService {
     @Transactional
     public StudentProfileResponse createProfileByAdmin(Long actingUserId, AdminCreateStudentRequest request) {
         AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
-        User user = userAccountLookupService.getRequiredUser(request.getUserId());
+        User user = userAccountLookupService.getRequiredUserForUpdate(request.getUserId());
         if (user.getRole() != UserRole.STUDENT) {
             throw new BadRequestException("Student profile can only be linked to a user with STUDENT role");
         }
@@ -155,13 +171,37 @@ public class StudentService {
     ) {
         AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
-        validateSort(pageable);
+        validateSort(pageable, ALLOWED_SORT_PROPERTIES, ALLOWED_SORT_LIST);
 
         Specification<Student> spec = StudentSpecifications.filterBy(
                 effectiveBranch, graduationYear, minCgpa, maxBacklogs, verificationStatus, placementStatus, search
         );
         Page<StudentSummaryResponse> page = studentRepository.findAll(spec, pageable)
                 .map(studentMapper::toSummaryResponse);
+        return PagedResponse.from(page);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<UnprofiledStudentUserResponse> listUnprofiledStudentUsers(
+            Long actingUserId,
+            String branch,
+            String search,
+            Pageable pageable
+    ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
+        validateSort(pageable, ALLOWED_UNPROFILED_USER_SORT_PROPERTIES, ALLOWED_UNPROFILED_USER_SORT_LIST);
+
+        DepartmentBranch branchFilter = effectiveBranch == null
+                ? null
+                : DepartmentBranch.fromCode(effectiveBranch).orElse(null);
+        String searchPattern = (search == null || search.isBlank())
+                ? null
+                : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+
+        Page<UnprofiledStudentUserResponse> page = studentRepository
+                .findUnprofiledStudentUsers(branchFilter, searchPattern, pageable)
+                .map(UnprofiledStudentUserResponse::from);
         return PagedResponse.from(page);
     }
 
@@ -260,8 +300,18 @@ public class StudentService {
         applyAuthoritativeUserBranch(student, user);
         updateCompletionScore(student);
 
-        Student saved = studentRepository.save(student);
-        return studentMapper.toProfileResponse(saved);
+        try {
+            Student saved = studentRepository.saveAndFlush(student);
+            return studentMapper.toProfileResponse(saved);
+        } catch (DataIntegrityViolationException ex) {
+            if (studentRepository.existsByUserId(user.getId())) {
+                throw new DuplicateResourceException("Student profile already exists for this user");
+            }
+            if (studentRepository.existsByEnrollmentNumberIgnoreCase(enrollmentNumber)) {
+                throw new DuplicateResourceException("Enrollment number is already registered");
+            }
+            throw new DuplicateResourceException("Student profile conflicts with an existing record");
+        }
     }
 
     private void updateCompletionScore(Student student) {
@@ -379,16 +429,15 @@ public class StudentService {
         branchAccessService.assertCanAccessStudentBranch(scope, effectiveBranch);
     }
 
-    private void validateSort(Pageable pageable) {
+    private void validateSort(Pageable pageable, Set<String> allowedProperties, String allowedList) {
         if (pageable == null || pageable.getSort().isUnsorted()) {
             return;
         }
         for (Sort.Order order : pageable.getSort()) {
             String property = order.getProperty();
-            if (!ALLOWED_SORT_PROPERTIES.contains(property)) {
+            if (!allowedProperties.contains(property)) {
                 throw new BadRequestException(
-                        "Unsupported sort field '" + property
-                                + "'. Allowed fields: id, enrollmentNumber, collegeName, course, branch, currentSemester, graduationYear, cgpa, activeBacklogs, verificationStatus, placementStatus, profileCompletionPercentage, createdAt, updatedAt, user.fullName, user.email"
+                        "Unsupported sort field '" + property + "'. Allowed fields: " + allowedList
                 );
             }
         }

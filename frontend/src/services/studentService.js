@@ -12,6 +12,8 @@ export const studentService = {
 
   createStudentByAdmin: (payload) =>
     api.post('/students', payload).then((res) => res.data.data),
+  listUnprofiledUsers: (params) =>
+    api.get('/students/unprofiled-users', { params }).then((res) => res.data.data),
   listStudents: (params) =>
     api.get('/students', { params }).then((res) => res.data.data),
   getStudentById: (studentId) =>

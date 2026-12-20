@@ -9,6 +9,7 @@ import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
+import com.placement.common.response.PagedResponse;
 import com.placement.security.AdminScope;
 import com.placement.security.AdminScopeResolver;
 import com.placement.security.BranchAccessService;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -83,10 +85,10 @@ class StudentServiceTest {
         request.getAcademicDetails().setEnrollmentNumber("  23bcon009 ");
         request.setSkills(List.of("Java", "java", " Spring Boot ", "  "));
 
-        when(userAccountLookupService.getRequiredUser(11L)).thenReturn(studentUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(11L)).thenReturn(studentUser);
         when(studentRepository.existsByUserId(11L)).thenReturn(false);
         when(studentRepository.existsByEnrollmentNumberIgnoreCase("23BCON009")).thenReturn(false);
-        when(studentRepository.save(any(Student.class))).thenAnswer(inv -> {
+        when(studentRepository.saveAndFlush(any(Student.class))).thenAnswer(inv -> {
             Student s = inv.getArgument(0);
             s.setId(101L);
             return s;
@@ -95,7 +97,7 @@ class StudentServiceTest {
         StudentProfileResponse response = studentService.createOwnProfile(11L, request);
 
         ArgumentCaptor<Student> captor = ArgumentCaptor.forClass(Student.class);
-        verify(studentRepository).save(captor.capture());
+        verify(studentRepository).saveAndFlush(captor.capture());
 
         Student saved = captor.getValue();
         assertThat(saved.getEnrollmentNumber()).isEqualTo("23BCON009");
@@ -109,7 +111,7 @@ class StudentServiceTest {
     @Test
     void createOwnProfile_rejectsNonStudentUser() {
         studentUser.setRole(UserRole.COMPANY);
-        when(userAccountLookupService.getRequiredUser(11L)).thenReturn(studentUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(11L)).thenReturn(studentUser);
 
         assertThatThrownBy(() -> studentService.createOwnProfile(11L, buildValidProfileRequest()))
                 .isInstanceOf(ForbiddenOperationException.class);
@@ -117,7 +119,7 @@ class StudentServiceTest {
 
     @Test
     void createOwnProfile_rejectsDuplicateStudentProfileOrEnrollment() {
-        when(userAccountLookupService.getRequiredUser(11L)).thenReturn(studentUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(11L)).thenReturn(studentUser);
         when(studentRepository.existsByUserId(11L)).thenReturn(true);
 
         assertThatThrownBy(() -> studentService.createOwnProfile(11L, buildValidProfileRequest()))
@@ -136,7 +138,7 @@ class StudentServiceTest {
         request.getAcademicDetails().setActiveBacklogs(2);
         request.getAcademicDetails().setTotalBacklogs(1);
 
-        when(userAccountLookupService.getRequiredUser(11L)).thenReturn(studentUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(11L)).thenReturn(studentUser);
         when(studentRepository.existsByUserId(11L)).thenReturn(false);
         when(studentRepository.existsByEnrollmentNumberIgnoreCase("23BCON009")).thenReturn(false);
 
@@ -218,7 +220,7 @@ class StudentServiceTest {
         adminReq.setUserId(99L);
         adminReq.setAcademicDetails(buildValidProfileRequest().getAcademicDetails());
 
-        when(userAccountLookupService.getRequiredUser(99L)).thenReturn(companyUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(99L)).thenReturn(companyUser);
 
         assertThatThrownBy(() -> studentService.createProfileByAdmin(1L, adminReq))
                 .isInstanceOf(BadRequestException.class);
@@ -242,10 +244,10 @@ class StudentServiceTest {
         StudentProfileRequest createReq = buildValidProfileRequest();
         createReq.getAcademicDetails().setBranch("CSE");
 
-        when(userAccountLookupService.getRequiredUser(11L)).thenReturn(studentUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(11L)).thenReturn(studentUser);
         when(studentRepository.existsByUserId(11L)).thenReturn(false);
         when(studentRepository.existsByEnrollmentNumberIgnoreCase("23BCON009")).thenReturn(false);
-        when(studentRepository.save(any(Student.class))).thenAnswer(inv -> {
+        when(studentRepository.saveAndFlush(any(Student.class))).thenAnswer(inv -> {
             Student s = inv.getArgument(0);
             s.setId(102L);
             return s;
@@ -271,6 +273,7 @@ class StudentServiceTest {
 
         when(studentRepository.findDetailedByUserId(11L)).thenReturn(Optional.of(persisted));
         when(studentRepository.existsByEnrollmentNumberIgnoreCaseAndIdNot("23BCON009", 102L)).thenReturn(false);
+        when(studentRepository.save(any(Student.class))).thenAnswer(inv -> inv.getArgument(0));
 
         StudentProfileResponse updated = studentService.updateOwnProfile(11L, updateReq);
         assertThat(updated.getAcademicDetails().getCollegeName()).isEqualTo("JECRC Foundation");
@@ -378,7 +381,7 @@ class StudentServiceTest {
         adminCreate.setUserId(88L);
         adminCreate.setAcademicDetails(buildValidProfileRequest().getAcademicDetails());
         adminCreate.getAcademicDetails().setBranch("IT");
-        when(userAccountLookupService.getRequiredUser(88L)).thenReturn(cseUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(88L)).thenReturn(cseUser);
         assertThatThrownBy(() -> studentService.createProfileByAdmin(2L, adminCreate))
                 .isInstanceOf(ForbiddenOperationException.class);
 
@@ -387,7 +390,61 @@ class StudentServiceTest {
                 .isInstanceOf(ForbiddenOperationException.class);
 
         verify(studentRepository, never()).save(any());
+        verify(studentRepository, never()).saveAndFlush(any());
         verify(studentRepository, never()).delete(any(Student.class));
+    }
+
+    @Test
+    void listUnprofiledStudentUsers_enforcesBranchScopeAndSortAllowlist() {
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(adminScopeResolver.resolveForUser(2L)).thenReturn(itBranchScope);
+
+        User unprofiledIt = new User();
+        unprofiledIt.setId(55L);
+        unprofiledIt.setFullName("Rohan Mehta");
+        unprofiledIt.setEmail("rohan.mehta.it27@jecrc.ac.in");
+        unprofiledIt.setRole(UserRole.STUDENT);
+        unprofiledIt.setInstitution(Institution.JECRC_FOUNDATION);
+        unprofiledIt.setBranch(DepartmentBranch.IT);
+
+        Pageable pageable = PageRequest.of(0, 10, Sort.by("createdAt").descending());
+        when(studentRepository.findUnprofiledStudentUsers(null, "%rohan%", pageable))
+                .thenReturn(new PageImpl<>(List.of(unprofiledIt), pageable, 1));
+        when(studentRepository.findUnprofiledStudentUsers(DepartmentBranch.IT, null, pageable))
+                .thenReturn(new PageImpl<>(List.of(unprofiledIt), pageable, 1));
+
+        PagedResponse<UnprofiledStudentUserResponse> superRes = studentService.listUnprofiledStudentUsers(
+                1L, null, "  Rohan ", pageable
+        );
+        assertThat(superRes.getContent()).hasSize(1);
+        assertThat(superRes.getContent().get(0).getUserId()).isEqualTo(55L);
+        assertThat(superRes.getContent().get(0).getBranch()).isEqualTo(DepartmentBranch.IT);
+
+        PagedResponse<UnprofiledStudentUserResponse> branchRes = studentService.listUnprofiledStudentUsers(
+                2L, null, null, pageable
+        );
+        assertThat(branchRes.getContent()).hasSize(1);
+
+        assertThatThrownBy(() -> studentService.listUnprofiledStudentUsers(2L, "CSE", null, pageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        Pageable invalidSort = PageRequest.of(0, 10, Sort.by("password"));
+        assertThatThrownBy(() -> studentService.listUnprofiledStudentUsers(1L, null, null, invalidSort))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Unsupported sort field 'password'");
+    }
+
+    @Test
+    void createOwnProfile_convertsConcurrentDataIntegrityViolationToDuplicateResource() {
+        when(userAccountLookupService.getRequiredUserForUpdate(11L)).thenReturn(studentUser);
+        when(studentRepository.existsByUserId(11L)).thenReturn(false, true);
+        when(studentRepository.existsByEnrollmentNumberIgnoreCase("23BCON009")).thenReturn(false);
+        when(studentRepository.saveAndFlush(any(Student.class)))
+                .thenThrow(new DataIntegrityViolationException("Duplicate entry for user_id"));
+
+        assertThatThrownBy(() -> studentService.createOwnProfile(11L, buildValidProfileRequest()))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Student profile already exists for this user");
     }
 
     private StudentProfileRequest buildValidProfileRequest() {

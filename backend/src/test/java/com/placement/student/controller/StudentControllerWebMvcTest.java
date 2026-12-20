@@ -2,6 +2,7 @@ package com.placement.student.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.common.exception.BadRequestException;
@@ -289,6 +290,51 @@ class StudentControllerWebMvcTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.message").value("Invalid sort property '[\"string\"]'"));
+    }
+
+    @Test
+    void listUnprofiledStudentUsers_enforcesAuthRolesAndPagination() throws Exception {
+        mockMvc.perform(get("/api/v1/students/unprofiled-users"))
+                .andExpect(status().isUnauthorized());
+
+        mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, DepartmentBranch.IT, "student-token");
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isForbidden());
+
+        mockBearerAuth(20L, "hr@acme.com", UserRole.COMPANY, "company-token");
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
+                .andExpect(status().isForbidden());
+
+        mockBearerAuth(2L, "it.admin@jecrc.ac.in", UserRole.BRANCH_ADMIN, DepartmentBranch.IT, "branch-token");
+        PagedResponse<UnprofiledStudentUserResponse> paged = PagedResponse.from(
+                new PageImpl<>(List.of(
+                        UnprofiledStudentUserResponse.builder()
+                                .userId(55L)
+                                .fullName("Rohan Mehta")
+                                .email("rohan.mehta.it27@jecrc.ac.in")
+                                .institution(Institution.JECRC_FOUNDATION)
+                                .branch(DepartmentBranch.IT)
+                                .build()
+                ))
+        );
+        when(studentService.listUnprofiledStudentUsers(eq(2L), eq("IT"), eq("rohan"), any(Pageable.class)))
+                .thenReturn(paged);
+
+        mockMvc.perform(get("/api/v1/students/unprofiled-users")
+                        .param("branch", "IT")
+                        .param("search", "rohan")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].userId").value(55))
+                .andExpect(jsonPath("$.data.content[0].email").value("rohan.mehta.it27@jecrc.ac.in"))
+                .andExpect(jsonPath("$.data.content[0].password").doesNotExist());
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(studentService).listUnprofiledStudentUsers(eq(2L), eq("IT"), eq("rohan"), pageableCaptor.capture());
+        assertThat(pageableCaptor.getValue().getSort().getOrderFor("createdAt").getDirection())
+                .isEqualTo(Sort.Direction.DESC);
     }
 
     private void mockBearerAuth(Long userId, String email, UserRole role, String token) {

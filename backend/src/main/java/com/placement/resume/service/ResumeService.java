@@ -1,5 +1,9 @@
 package com.placement.resume.service;
 
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
+import com.placement.auth.entity.UserRole;
+import com.placement.auth.service.InstitutionalEmailPolicy;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
@@ -8,6 +12,8 @@ import com.placement.resume.dto.ResumeResponse;
 import com.placement.resume.dto.ResumeVersionHistoryResponse;
 import com.placement.resume.entity.Resume;
 import com.placement.resume.repository.ResumeRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.Student;
 import com.placement.student.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +36,7 @@ public class ResumeService {
     private final ResumeFileValidator fileValidator;
     private final ResumeStorageService storageService;
     private final ResumeMapper resumeMapper;
+    private final BranchAccessService branchAccessService;
 
     @Transactional
     public ResumeResponse uploadResume(Long userId, MultipartFile file) {
@@ -98,29 +105,29 @@ public class ResumeService {
     }
 
     @Transactional(readOnly = true)
-    public ResumeResponse getCurrentResumeByStudentId(Long studentId) {
-        requireStudentExists(studentId);
+    public ResumeResponse getCurrentResumeByStudentId(Long actingUserId, Long studentId) {
+        requireAuthorizedStudent(actingUserId, studentId);
         Resume active = requireActiveResume(studentId);
         return resumeMapper.toResponse(active);
     }
 
     @Transactional(readOnly = true)
-    public ResumeVersionHistoryResponse getVersionHistoryByStudentId(Long studentId) {
-        requireStudentExists(studentId);
+    public ResumeVersionHistoryResponse getVersionHistoryByStudentId(Long actingUserId, Long studentId) {
+        requireAuthorizedStudent(actingUserId, studentId);
         List<Resume> resumes = resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(studentId);
         return resumeMapper.toHistoryResponse(studentId, resumes);
     }
 
     @Transactional(readOnly = true)
-    public ResumeDownloadPayload downloadCurrentResumeByStudentId(Long studentId) {
-        requireStudentExists(studentId);
+    public ResumeDownloadPayload downloadCurrentResumeByStudentId(Long actingUserId, Long studentId) {
+        requireAuthorizedStudent(actingUserId, studentId);
         Resume active = requireActiveResume(studentId);
         return buildDownloadPayload(active);
     }
 
     @Transactional(readOnly = true)
-    public ResumeDownloadPayload downloadVersionByStudentId(Long studentId, Long versionId) {
-        requireStudentExists(studentId);
+    public ResumeDownloadPayload downloadVersionByStudentId(Long actingUserId, Long studentId, Long versionId) {
+        requireAuthorizedStudent(actingUserId, studentId);
         Resume resume = resumeRepository.findDetailedById(versionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Resume version not found with id: " + versionId));
 
@@ -133,7 +140,8 @@ public class ResumeService {
     }
 
     @Transactional
-    public void deleteAllResumesByStudentId(Long studentId) {
+    public void deleteAllResumesByStudentId(Long actingUserId, Long studentId) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         requireStudentExists(studentId);
         List<Resume> resumes = resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(studentId);
         if (resumes.isEmpty()) {
@@ -199,6 +207,35 @@ public class ResumeService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Student profile not found for user id: " + userId
                 ));
+    }
+
+    private Student requireAuthorizedStudent(Long actingUserId, Long studentId) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        Student student = studentRepository.findDetailedById(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found with id: " + studentId));
+        if (!scope.isSuperAdmin()) {
+            branchAccessService.assertCanAccessStudentBranch(scope, resolveAuthoritativeBranch(student));
+        }
+        return student;
+    }
+
+    private String resolveAuthoritativeBranch(Student student) {
+        User user = student.getUser();
+        if (user != null) {
+            if (user.getBranch() != null) {
+                return user.getBranch().getCode();
+            }
+            if (user.getRole() == UserRole.STUDENT) {
+                String derived = InstitutionalEmailPolicy.evaluate(UserRole.STUDENT, user.getEmail(), false)
+                        .branch()
+                        .map(DepartmentBranch::getCode)
+                        .orElse(null);
+                if (derived != null) {
+                    return derived;
+                }
+            }
+        }
+        return student.getBranch();
     }
 
     private void requireStudentExists(Long studentId) {

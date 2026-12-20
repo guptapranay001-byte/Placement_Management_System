@@ -61,5 +61,18 @@ class StudentOpenApiTest {
         assertThat(sortParam.toString()).doesNotContain("[\"string\"]");
         assertThat(sortParam.path("example").asText("")).doesNotContain("string");
         assertThat(sortParam.path("schema").path("default").toString()).doesNotContain("string");
+
+        JsonNode unprofiledParams = openApi.path("paths")
+                .path("/api/v1/students/unprofiled-users")
+                .path("get")
+                .path("parameters");
+        assertThat(unprofiledParams.isArray()).isTrue();
+        Map<String, JsonNode> unprofiledByName = new HashMap<>();
+        for (JsonNode param : unprofiledParams) {
+            unprofiledByName.put(param.path("name").asText(), param);
+        }
+        assertThat(unprofiledByName).doesNotContainKey("pageable");
+        assertThat(unprofiledByName).containsKeys("branch", "search", "page", "size", "sort");
+        assertThat(unprofiledByName.get("sort").toString()).doesNotContain("[\"string\"]");
     }
 }

@@ -1,5 +1,7 @@
 package com.placement.student.repository;
 
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
 import com.placement.student.entity.Student;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
@@ -45,4 +47,30 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
     boolean existsByEnrollmentNumberIgnoreCase(String enrollmentNumber);
 
     boolean existsByEnrollmentNumberIgnoreCaseAndIdNot(String enrollmentNumber, Long id);
+
+    @Query(
+            value = """
+                    select u from User u
+                    where u.role = com.placement.auth.entity.UserRole.STUDENT
+                      and not exists (select 1 from Student s where s.user.id = u.id)
+                      and (:branch is null or u.branch = :branch)
+                      and (:searchPattern is null
+                           or lower(u.fullName) like :searchPattern
+                           or lower(u.email) like :searchPattern)
+                    """,
+            countQuery = """
+                    select count(u) from User u
+                    where u.role = com.placement.auth.entity.UserRole.STUDENT
+                      and not exists (select 1 from Student s where s.user.id = u.id)
+                      and (:branch is null or u.branch = :branch)
+                      and (:searchPattern is null
+                           or lower(u.fullName) like :searchPattern
+                           or lower(u.email) like :searchPattern)
+                    """
+    )
+    Page<User> findUnprofiledStudentUsers(
+            @Param("branch") DepartmentBranch branch,
+            @Param("searchPattern") String searchPattern,
+            Pageable pageable
+    );
 }
