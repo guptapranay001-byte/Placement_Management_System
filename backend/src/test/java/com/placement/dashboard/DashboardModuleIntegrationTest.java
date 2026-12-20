@@ -385,4 +385,59 @@ class DashboardModuleIntegrationTest {
         JsonNode root = objectMapper.readTree(res.getResponse().getContentAsString());
         return root.path("data").path("accessToken").asText();
     }
+
+    @Test
+    void studentDashboard_scopesOpenAndEligibleDriveCountsByBranchAndExcludesDisabledOrEmptyDrives() throws Exception {
+        LocalDateTime now = LocalDateTime.now();
+
+        Student cseStudent = saveStudent("dash.cse27@jecrc.ac.in", "Dash CSE", "23BCON881", "CSE", 2027,
+                VerificationStatus.VERIFIED, PlacementStatus.UNPLACED, Set.of("Java"));
+        Student csaiStudent = saveStudent("dash.csai27@jecrc.ac.in", "Dash CSAI", "23BCON882", "CSAI", 2027,
+                VerificationStatus.VERIFIED, PlacementStatus.UNPLACED, Set.of("Python"));
+        Student unverifiedCse = saveStudent("dash.unv.cse27@jecrc.ac.in", "Dash Unv CSE", "23BCON883", "CSE", 2027,
+                VerificationStatus.PENDING, PlacementStatus.UNPLACED, Set.of("Java"));
+
+        Company verifiedEnabled = saveCompany("hr.ver@dashalign.io", "Verified Enabled Co", CompanyVerificationStatus.VERIFIED);
+        Company verifiedDisabled = saveCompany("hr.dis@dashalign.io", "Verified Disabled Co", CompanyVerificationStatus.VERIFIED);
+        verifiedDisabled.getUser().setEnabled(false);
+        userRepository.saveAndFlush(verifiedDisabled.getUser());
+        Company unverifiedCo = saveCompany("hr.pen@dashalign.io", "Pending Co", CompanyVerificationStatus.PENDING);
+
+        // Eligible for CSE student
+        saveDrive(verifiedEnabled, "CSE Java Role", DriveStatus.OPEN, now.minusHours(2), now.plusDays(4),
+                Set.of("CSE"), Set.of(2027), Set.of("Java"));
+        // Excluded from eligible (missing skill), included in open for CSE
+        saveDrive(verifiedEnabled, "CSE Go Role", DriveStatus.OPEN, now.minusHours(2), now.plusDays(4),
+                Set.of("CSE"), Set.of(2027), Set.of("Go"));
+        // Separate branch: CSAI only
+        saveDrive(verifiedEnabled, "CSAI Python Role", DriveStatus.OPEN, now.minusHours(2), now.plusDays(4),
+                Set.of("CSAI"), Set.of(2027), Set.of("Python"));
+        // Empty eligibleBranches -> must NEVER count
+        saveDrive(verifiedEnabled, "Empty Branches Role", DriveStatus.OPEN, now.minusHours(2), now.plusDays(4),
+                Set.of(), Set.of(2027), Set.of());
+        // Disabled company -> must NEVER count
+        saveDrive(verifiedDisabled, "Disabled CSE Role", DriveStatus.OPEN, now.minusHours(2), now.plusDays(4),
+                Set.of("CSE"), Set.of(2027), Set.of("Java"));
+        // Unverified company -> must NEVER count
+        saveDrive(unverifiedCo, "Unverified CSE Role", DriveStatus.OPEN, now.minusHours(2), now.plusDays(4),
+                Set.of("CSE"), Set.of(2027), Set.of("Java"));
+
+        mockMvc.perform(get("/api/v1/dashboard/student")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + login(cseStudent.getUser().getEmail())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.placementDrives.totalCurrentlyOpenDrives").value(2))
+                .andExpect(jsonPath("$.data.placementDrives.totalEligibleDrives").value(1));
+
+        mockMvc.perform(get("/api/v1/dashboard/student")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + login(csaiStudent.getUser().getEmail())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.placementDrives.totalCurrentlyOpenDrives").value(1))
+                .andExpect(jsonPath("$.data.placementDrives.totalEligibleDrives").value(1));
+
+        mockMvc.perform(get("/api/v1/dashboard/student")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + login(unverifiedCse.getUser().getEmail())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.placementDrives.totalCurrentlyOpenDrives").value(2))
+                .andExpect(jsonPath("$.data.placementDrives.totalEligibleDrives").value(0));
+    }
 }

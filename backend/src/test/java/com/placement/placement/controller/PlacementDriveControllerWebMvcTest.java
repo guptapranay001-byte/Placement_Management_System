@@ -1,8 +1,12 @@
 package com.placement.placement.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.common.exception.BadRequestException;
+import com.placement.common.exception.ForbiddenOperationException;
+import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
 import com.placement.config.CorsConfig;
 import com.placement.config.CorsProperties;
@@ -135,13 +139,20 @@ class PlacementDriveControllerWebMvcTest {
                 .jobTitle("Backend Engineer")
                 .status(DriveStatus.OPEN)
                 .build();
-        when(driveService.listOpenDrivesForStudent(any(), any(), any(), any(), any(), any()))
+        when(driveService.listOpenDrivesForStudent(eq(10L), any(), any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of(summary))));
 
         mockMvc.perform(get("/api/v1/drives/open")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].jobTitle").value("Backend Engineer"));
+
+        when(driveService.listOpenDrivesForStudent(eq(10L), any(), any(), eq("CSE"), any(), any(), any()))
+                .thenThrow(new ForbiddenOperationException("Access denied"));
+        mockMvc.perform(get("/api/v1/drives/open")
+                        .param("branch", "CSE")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isForbidden());
 
         mockMvc.perform(get("/api/v1/drives/open")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
@@ -166,6 +177,44 @@ class PlacementDriveControllerWebMvcTest {
         mockMvc.perform(get("/api/v1/drives/1/eligibility")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
                 .andExpect(status().isForbidden());
+
+        // Direct open drive details endpoint
+        mockMvc.perform(get("/api/v1/drives/open/1"))
+                .andExpect(status().isUnauthorized());
+
+        mockBearerAuth(2L, "it.admin@jecrc.ac.in", UserRole.BRANCH_ADMIN, DepartmentBranch.IT, "branch-token");
+        mockMvc.perform(get("/api/v1/drives/open/1").header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/drives/open/1").header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/drives/open/1").header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
+                .andExpect(status().isForbidden());
+
+        when(driveService.getOpenDriveByIdForStudent(10L, 1L))
+                .thenReturn(PlacementDriveResponse.builder()
+                        .id(1L)
+                        .jobTitle("Backend Engineer")
+                        .status(DriveStatus.OPEN)
+                        .applicationWindowOpen(true)
+                        .build());
+        when(driveService.getOpenDriveByIdForStudent(10L, 99L))
+                .thenThrow(new ForbiddenOperationException("Cross-branch denied"));
+        when(driveService.getOpenDriveByIdForStudent(10L, 404L))
+                .thenThrow(new ResourceNotFoundException("Placement drive not found with id: 404"));
+
+        mockMvc.perform(get("/api/v1/drives/open/1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(1))
+                .andExpect(jsonPath("$.data.jobTitle").value("Backend Engineer"));
+
+        mockMvc.perform(get("/api/v1/drives/open/99")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/drives/open/404")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -191,13 +240,113 @@ class PlacementDriveControllerWebMvcTest {
                 .andExpect(jsonPath("$.success").value(true));
     }
 
+    @Test
+    void listDrivesAndOpenDrives_rejectInvalidSortAndSupportMultipleSortParameters() throws Exception {
+        mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
+
+        when(driveService.listDrivesForAdmin(eq(1L), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(PagedResponse.from(new PageImpl<>(List.of())));
+        when(driveService.listOpenDrivesForStudent(eq(10L), any(), any(), any(), any(), any(), any()))
+                .thenReturn(PagedResponse.from(new PageImpl<>(List.of())));
+
+        mockMvc.perform(get("/api/v1/drives")
+                        .param("sort", "ctcLpa,desc")
+                        .param("sort", "applicationClosingDate,asc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/drives/open")
+                        .param("sort", "company.companyName,asc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isOk());
+
+        when(driveService.listDrivesForAdmin(eq(1L), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new BadRequestException("Unsupported sort field 'company.user.password'"));
+
+        mockMvc.perform(get("/api/v1/drives")
+                        .param("sort", "company.user.password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void branchAdminEndpoints_allowScopedReadsAndBlockAllWriteMethods_andRejectUnauthenticated() throws Exception {
+        mockMvc.perform(get("/api/v1/drives"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/drives/1"))
+                .andExpect(status().isUnauthorized());
+
+        mockBearerAuth(2L, "it.admin@jecrc.ac.in", UserRole.BRANCH_ADMIN, DepartmentBranch.IT, "branch-token");
+
+        when(driveService.listDrivesForAdmin(eq(2L), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(PagedResponse.from(new PageImpl<>(List.of(
+                        PlacementDriveSummaryResponse.builder().id(1L).jobTitle("IT Cloud Role").build()
+                ))));
+        when(driveService.getDriveById(2L, 1L))
+                .thenReturn(PlacementDriveResponse.builder().id(1L).jobTitle("IT Cloud Role").build());
+        when(driveService.getDriveById(2L, 99L))
+                .thenThrow(new ForbiddenOperationException("Access denied"));
+
+        mockMvc.perform(get("/api/v1/drives")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].jobTitle").value("IT Cloud Role"));
+
+        mockMvc.perform(get("/api/v1/drives/1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(1));
+
+        mockMvc.perform(get("/api/v1/drives/99")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
+        // Write operations strictly restricted to SUPER_ADMIN
+        mockMvc.perform(post("/api/v1/drives")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(buildValidRequest())))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/v1/drives/1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(buildValidRequest())))
+                .andExpect(status().isForbidden());
+
+        DriveStatusUpdateRequest statusReq = new DriveStatusUpdateRequest();
+        statusReq.setStatus(DriveStatus.CLOSED);
+        mockMvc.perform(patch("/api/v1/drives/1/status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(statusReq)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/drives/1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+    }
+
     private void mockBearerAuth(Long userId, String email, UserRole role, String token) {
+        mockBearerAuth(userId, email, role, null, token);
+    }
+
+    private void mockBearerAuth(
+            Long userId,
+            String email,
+            UserRole role,
+            DepartmentBranch branch,
+            String token
+    ) {
         User user = new User();
         user.setId(userId);
         user.setFullName(role.name() + " User");
         user.setEmail(email);
         user.setPassword("hashed");
         user.setRole(role);
+        user.setBranch(branch);
         user.setEnabled(true);
         UserPrincipal principal = UserPrincipal.from(user);
 

@@ -1,5 +1,8 @@
 package com.placement.placement.service;
 
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
+import com.placement.auth.entity.UserRole;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.placement.dto.DriveEligibilityResponse;
@@ -86,6 +89,41 @@ class DriveEligibilityCalculatorTest {
         assertThat(result.isSkillsPassed()).isTrue();
     }
 
+    @Test
+    void evaluate_rejectsDisabledCompanyEmptyBranchesAndRespectsCseVsCsaiAndUserBranch() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 17, 15, 0);
+        Student student = buildEligibleStudent();
+        User studentUser = new User();
+        studentUser.setId(5L);
+        studentUser.setEmail("aarav.csai27@jecrc.ac.in");
+        studentUser.setRole(UserRole.STUDENT);
+        studentUser.setBranch(DepartmentBranch.CSAI);
+        student.setUser(studentUser);
+        student.setBranch("CSE"); // stale Student.branch must be overridden by User.branch=CSAI
+
+        PlacementDrive cseOnlyDrive = buildOpenDrive(now);
+        cseOnlyDrive.setEligibleBranches(Set.of("CSE"));
+        DriveEligibilityResponse crossBranch = calculator.evaluate(student, cseOnlyDrive, now);
+        assertThat(crossBranch.isEligible()).isFalse();
+        assertThat(crossBranch.isBranchPassed()).isFalse();
+
+        PlacementDrive emptyBranchesDrive = buildOpenDrive(now);
+        emptyBranchesDrive.setEligibleBranches(Set.of());
+        DriveEligibilityResponse emptyBranches = calculator.evaluate(student, emptyBranchesDrive, now);
+        assertThat(emptyBranches.isEligible()).isFalse();
+        assertThat(emptyBranches.isBranchPassed()).isFalse();
+
+        PlacementDrive csaiDrive = buildOpenDrive(now);
+        csaiDrive.setEligibleBranches(Set.of("CSAI"));
+        csaiDrive.getCompany().getUser().setEnabled(false);
+        DriveEligibilityResponse disabledCo = calculator.evaluate(student, csaiDrive, now);
+        assertThat(disabledCo.isEligible()).isFalse();
+        assertThat(disabledCo.getReasons()).anyMatch(r -> r.contains("disabled"));
+
+        csaiDrive.getCompany().getUser().setEnabled(true);
+        assertThat(calculator.evaluate(student, csaiDrive, now).isEligible()).isTrue();
+    }
+
     private Student buildEligibleStudent() {
         Student student = new Student();
         student.setId(1L);
@@ -100,8 +138,15 @@ class DriveEligibilityCalculatorTest {
     }
 
     private PlacementDrive buildOpenDrive(LocalDateTime now) {
+        User companyUser = new User();
+        companyUser.setId(99L);
+        companyUser.setEmail("hr@acme.com");
+        companyUser.setRole(UserRole.COMPANY);
+        companyUser.setEnabled(true);
+
         Company company = new Company();
         company.setId(10L);
+        company.setUser(companyUser);
         company.setCompanyName("Acme Corp");
         company.setVerificationStatus(CompanyVerificationStatus.VERIFIED);
 

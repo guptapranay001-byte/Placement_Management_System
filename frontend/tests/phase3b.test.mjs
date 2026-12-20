@@ -31,27 +31,27 @@ test('roleRoutes grants Manage Students to both admin roles while keeping deleti
   assert.equal(canDeleteStudentsRole('STUDENT'), false);
 });
 
-test('sidebar navigation gives BRANCH_ADMIN Dashboard, Manage Students, and Notifications only', () => {
+test('sidebar navigation gives BRANCH_ADMIN Dashboard, Manage Students, Manage Drives, and Notifications only', () => {
   const branchItems = ADMIN_SIDEBAR_NAV_BY_ROLE.BRANCH_ADMIN;
   assert.deepEqual(
     branchItems.map((item) => item.to),
-    ['/admin/dashboard', '/admin/students', '/admin/notifications']
+    ['/admin/dashboard', '/admin/students', '/admin/drives', '/admin/notifications']
   );
 
   const branchRoutes = new Set(branchItems.map((item) => item.to));
   assert.equal(branchRoutes.has('/admin/branch-admins'), false);
   assert.equal(branchRoutes.has('/admin/companies'), false);
-  assert.equal(branchRoutes.has('/admin/drives'), false);
   assert.equal(branchRoutes.has('/admin/reports'), false);
 
   const superRoutes = ADMIN_SIDEBAR_NAV_BY_ROLE.SUPER_ADMIN.map((item) => item.to);
   assert.ok(superRoutes.includes('/admin/branch-admins'));
   assert.ok(superRoutes.includes('/admin/students'));
   assert.ok(superRoutes.includes('/admin/companies'));
+  assert.ok(superRoutes.includes('/admin/drives'));
   assert.ok(superRoutes.includes('/admin/reports'));
 });
 
-test('AppRoutes exposes /admin/students to ADMIN_ROLES while isolating unscoped Super Admin routes', () => {
+test('AppRoutes exposes /admin/students and /admin/drives to ADMIN_ROLES while isolating unscoped Super Admin routes', () => {
   const routesSource = fs.readFileSync(path.join(SRC_DIR, 'routes/AppRoutes.jsx'), 'utf8');
 
   const adminRolesBlockMatch = routesSource.match(
@@ -59,6 +59,7 @@ test('AppRoutes exposes /admin/students to ADMIN_ROLES while isolating unscoped 
   );
   assert.ok(adminRolesBlockMatch, 'Expected shared ADMIN_ROLES route block before SUPER_ADMIN_ROLE block');
   assert.match(adminRolesBlockMatch[0], /<Route path="students" element=\{<ManageStudents \/>\} \/>/);
+  assert.match(adminRolesBlockMatch[0], /<Route path="drives" element=\{<ManageDrives \/>\} \/>/);
 
   const superOnlyBlockMatch = routesSource.match(
     /<Route element=\{<ProtectedRoute allowedRoles=\{\[SUPER_ADMIN_ROLE\]\}[\s\S]*?<\/Route>\s*<\/Route>\s*<\/Route>/
@@ -66,9 +67,9 @@ test('AppRoutes exposes /admin/students to ADMIN_ROLES while isolating unscoped 
   assert.ok(superOnlyBlockMatch, 'Expected SUPER_ADMIN_ROLE-only nested route block');
   assert.match(superOnlyBlockMatch[0], /path="branch-admins"/);
   assert.match(superOnlyBlockMatch[0], /path="companies"/);
-  assert.match(superOnlyBlockMatch[0], /path="drives"/);
   assert.match(superOnlyBlockMatch[0], /path="reports"/);
   assert.doesNotMatch(superOnlyBlockMatch[0], /path="students"/);
+  assert.doesNotMatch(superOnlyBlockMatch[0], /path="drives"/);
 });
 
 test('buildStudentListParams strips client branch filter for BRANCH_ADMIN and preserves SUPER_ADMIN filters', () => {

@@ -1,5 +1,8 @@
 package com.placement.dashboard.service;
 
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
+import com.placement.auth.entity.UserRole;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanySize;
@@ -137,8 +140,16 @@ class DashboardServiceTest {
     void studentDashboard_countsEligibleDrivesForVerifiedUnplacedAndZeroForPlaced() {
         LocalDateTime now = LocalDateTime.now(FIXED_CLOCK);
 
+        User studentUser = new User();
+        studentUser.setId(10L);
+        studentUser.setEmail("student.it27@jecrc.ac.in");
+        studentUser.setRole(UserRole.STUDENT);
+        studentUser.setBranch(DepartmentBranch.IT);
+
         Student unplacedVerified = new Student();
         unplacedVerified.setId(100L);
+        unplacedVerified.setUser(studentUser);
+        unplacedVerified.setBranch("IT");
         unplacedVerified.setProfileCompletionPercentage(90);
         unplacedVerified.setVerificationStatus(VerificationStatus.VERIFIED);
         unplacedVerified.setPlacementStatus(PlacementStatus.UNPLACED);
@@ -149,8 +160,8 @@ class DashboardServiceTest {
         d2.setId(2L);
 
         when(studentRepository.findDetailedByUserId(10L)).thenReturn(Optional.of(unplacedVerified));
-        when(dashboardQueryRepository.countCurrentlyOpenDrives(now)).thenReturn(4L);
-        when(dashboardQueryRepository.findCandidateOpenDrivesForEligibility(unplacedVerified, now))
+        when(dashboardQueryRepository.countCurrentlyOpenDrivesForBranch("IT", now)).thenReturn(4L);
+        when(dashboardQueryRepository.findCandidateOpenDrivesForEligibility(unplacedVerified, "IT", now))
                 .thenReturn(List.of(d1, d2));
         when(eligibilityCalculator.evaluate(unplacedVerified, d1, now))
                 .thenReturn(DriveEligibilityResponse.builder().eligible(true).build());
@@ -178,6 +189,15 @@ class DashboardServiceTest {
         StudentDashboardResponse placedRes = dashboardService.getStudentDashboard(10L);
         assertThat(placedRes.getPlacementDrives().getTotalEligibleDrives()).isZero();
         verifyNoInteractions(eligibilityCalculator);
+
+        // Student without a valid branch fails closed to 0 counts
+        studentUser.setBranch(null);
+        studentUser.setEmail("legacy@college.edu");
+        unplacedVerified.setBranch("AI");
+        unplacedVerified.setPlacementStatus(PlacementStatus.UNPLACED);
+        StudentDashboardResponse noBranchRes = dashboardService.getStudentDashboard(10L);
+        assertThat(noBranchRes.getPlacementDrives().getTotalCurrentlyOpenDrives()).isZero();
+        assertThat(noBranchRes.getPlacementDrives().getTotalEligibleDrives()).isZero();
     }
 
     @Test

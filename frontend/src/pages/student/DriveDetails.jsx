@@ -1,81 +1,104 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Building2,
   MapPin,
-  Briefcase,
   IndianRupee,
   CalendarClock,
-  GraduationCap,
   Users,
   CheckCircle2,
   XCircle,
   AlertTriangle,
   RefreshCw,
   Send,
-  Info,
   Loader2,
+  RotateCcw,
 } from 'lucide-react';
 import { placementService } from '../../services/placementService';
 import { applicationService } from '../../services/applicationService';
-import { parseApiError } from '../../utils/apiError';
+import { studentService } from '../../services/studentService';
 import {
   STATUS_BADGE_MAP,
+  buildEligibilityRequirementItems,
+  canStudentApplyToDrive,
   formatCompensation,
   formatDateTime,
   formatEnumLabel,
+  formatOfficialEligibleBranches,
+  parseSelectionProcessSteps,
+  resolveApplicationWindowState,
+  resolveStudentDriveError,
+  sanitizeStudentActionError,
 } from '../../features/placement/driveFormatters';
 
 export default function DriveDetails() {
   const { driveId } = useParams();
-  const location = useLocation();
-  const initialDriveFromState =
-    location.state?.drive && String(location.state.drive.id) === String(driveId)
-      ? location.state.drive
-      : null;
+  const activeRequestIdRef = useRef(0);
+  const applyingRef = useRef(false);
 
-  const [drive, setDrive] = useState(initialDriveFromState);
+  const [drive, setDrive] = useState(null);
   const [eligibility, setEligibility] = useState(null);
+  const [studentProfile, setStudentProfile] = useState(null);
   const [existingApplication, setExistingApplication] = useState(null);
 
   const [loading, setLoading] = useState(true);
   const [checkingEligibility, setCheckingEligibility] = useState(false);
   const [applying, setApplying] = useState(false);
 
-  const [error, setError] = useState('');
+  const [driveError, setDriveError] = useState(null);
   const [eligibilityError, setEligibilityError] = useState('');
   const [applyError, setApplyError] = useState('');
   const [applySuccess, setApplySuccess] = useState('');
 
   const loadDriveDetails = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    setEligibilityError('');
+    const requestId = ++activeRequestIdRef.current;
 
-    const [driveRes, eligRes, appsRes] = await Promise.allSettled([
-      initialDriveFromState
-        ? Promise.resolve(initialDriveFromState)
-        : placementService.findOpenDriveByIdForStudent(driveId),
+    // Clear previous drive state synchronously so navigating between drive IDs never flashes stale data.
+    setLoading(true);
+    setDrive(null);
+    setEligibility(null);
+    setStudentProfile(null);
+    setExistingApplication(null);
+    setDriveError(null);
+    setEligibilityError('');
+    setApplyError('');
+    setApplySuccess('');
+
+    const [driveRes, eligRes, appsRes, profileRes] = await Promise.allSettled([
+      placementService.getOpenDriveById(driveId),
       placementService.checkEligibility(driveId),
       applicationService.getMyApplications({ driveId: Number(driveId), page: 0, size: 5 }),
+      studentService.getProfile(),
     ]);
 
-    const resolvedDrive = driveRes.status === 'fulfilled' ? driveRes.value : null;
-    setDrive(resolvedDrive);
+    if (requestId !== activeRequestIdRef.current) {
+      return;
+    }
+
+    if (driveRes.status === 'fulfilled' && driveRes.value) {
+      setDrive(driveRes.value);
+    } else {
+      setDrive(null);
+      setDriveError(
+        resolveStudentDriveError(
+          driveRes.status === 'rejected' ? driveRes.reason : null
+        )
+      );
+      setLoading(false);
+      return;
+    }
 
     if (eligRes.status === 'fulfilled') {
       setEligibility(eligRes.value);
     } else {
-      const parsedEligErr = parseApiError(
-        eligRes.reason,
-        'Unable to evaluate eligibility for this drive'
-      );
       setEligibility(null);
-      setEligibilityError(parsedEligErr.message);
-      if (!resolvedDrive) {
-        setError(parsedEligErr.message);
-      }
+      setEligibilityError(
+        sanitizeStudentActionError(
+          eligRes.reason,
+          'Unable to evaluate eligibility for this drive. Please try again.'
+        )
+      );
     }
 
     if (appsRes.status === 'fulfilled') {
@@ -87,70 +110,148 @@ export default function DriveDetails() {
       setExistingApplication(null);
     }
 
+    if (profileRes.status === 'fulfilled') {
+      setStudentProfile(profileRes.value || null);
+    } else {
+      setStudentProfile(null);
+    }
+
     setLoading(false);
-  }, [driveId, initialDriveFromState]);
+  }, [driveId]);
 
   useEffect(() => {
     loadDriveDetails();
+    const eligibilityItems = buildEligibilityRequirementItems({
+    drive,
+    eligibility,
+    studentProfile,
+  });
+  const metRequirements = eligibilityItems.filter((item) => item.passed);
+
+  return () => {
+      activeRequestIdRef.current += 1;
+    };
   }, [loadDriveDetails]);
 
   const handleRecheckEligibility = async () => {
+    const requestId = activeRequestIdRef.current;
     setCheckingEligibility(true);
     setEligibilityError('');
     try {
       const fresh = await placementService.checkEligibility(driveId);
+      if (requestId !== activeRequestIdRef.current) return;
       setEligibility(fresh);
     } catch (err) {
-      const parsed = parseApiError(err, 'Failed to check drive eligibility');
-      setEligibilityError(parsed.message);
+      if (requestId !== activeRequestIdRef.current) return;
+      setEligibilityError(
+        sanitizeStudentActionError(err, 'Failed to check drive eligibility. Please try again.')
+      );
     } finally {
-      setCheckingEligibility(false);
+      if (requestId === activeRequestIdRef.current) {
+        setCheckingEligibility(false);
+      }
     }
   };
 
-  const isDriveOpen = drive
-    ? drive.status === 'OPEN' && drive.applicationWindowOpen
-    : Boolean(eligibility?.applicationWindowOpen);
-
-  const canApply =
+  const windowStatus = resolveApplicationWindowState(drive, eligibility);
+  const canApply = canStudentApplyToDrive({
+    drive,
+    eligibility,
+    existingApplication,
+    applying,
+  });
+  const showApplyButton =
     !existingApplication &&
-    Boolean(eligibility?.eligible) &&
-    isDriveOpen &&
-    !applying;
+    canStudentApplyToDrive({
+      drive,
+      eligibility,
+      existingApplication: null,
+      applying: false,
+    });
 
   const handleApply = async () => {
-    if (!canApply) return;
+    if (!canApply || applyingRef.current) return;
+    applyingRef.current = true;
+    const requestId = activeRequestIdRef.current;
     setApplying(true);
     setApplyError('');
     setApplySuccess('');
 
     try {
       const created = await applicationService.applyToDrive(Number(driveId));
+      if (requestId !== activeRequestIdRef.current) return;
       setExistingApplication(created);
       setApplySuccess(
         `Application submitted for ${created.jobTitle || eligibility?.jobTitle || 'this drive'} at ${
           created.companyName || eligibility?.companyName || 'the company'
         }.`
       );
+      try {
+        const refreshedApps = await applicationService.getMyApplications({
+          driveId: Number(driveId),
+          page: 0,
+          size: 5,
+        });
+        if (requestId === activeRequestIdRef.current) {
+          const latest = (refreshedApps?.content || []).find(
+            (app) => String(app.driveId) === String(driveId)
+          );
+          if (latest) {
+            setExistingApplication(latest);
+          }
+        }
+      } catch {
+        // Keep created response when background refresh fails transiently.
+      }
     } catch (err) {
-      const parsed = parseApiError(err, 'Unable to submit application');
-      setApplyError(parsed.message);
+      if (requestId !== activeRequestIdRef.current) return;
+      setApplyError(
+        sanitizeStudentActionError(err, 'Unable to submit application. Please try again.')
+      );
     } finally {
-      setApplying(false);
+      applyingRef.current = false;
+      if (requestId === activeRequestIdRef.current) {
+        setApplying(false);
+      }
     }
   };
 
   if (loading) {
-    return (
-      <div className="mx-auto max-w-5xl animate-pulse space-y-6">
+    const eligibilityItems = buildEligibilityRequirementItems({
+    drive,
+    eligibility,
+    studentProfile,
+  });
+  const metRequirements = eligibilityItems.filter((item) => item.passed);
+
+  return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label="Loading placement drive details"
+        className="mx-auto max-w-5xl animate-pulse space-y-6"
+      >
         <div className="h-44 rounded-xl border border-slate-200 bg-white" />
         <div className="h-64 rounded-xl border border-slate-200 bg-white" />
       </div>
     );
   }
 
-  if (error && !drive && !eligibility) {
-    return (
+  if (driveError || !drive) {
+    const errorInfo = driveError || {
+      title: 'Drive Unavailable',
+      message: 'This placement drive is currently unavailable.',
+      retryable: true,
+    };
+
+    const eligibilityItems = buildEligibilityRequirementItems({
+    drive,
+    eligibility,
+    studentProfile,
+  });
+  const metRequirements = eligibilityItems.filter((item) => item.passed);
+
+  return (
       <div className="mx-auto max-w-3xl space-y-4">
         <Link
           to="/student/drives"
@@ -159,12 +260,30 @@ export default function DriveDetails() {
           <ArrowLeft className="h-4 w-4" />
           Back to Placement Drives
         </Link>
-        <div className="rounded-xl border border-red-200 bg-red-50 p-6">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6">
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-            <div>
-              <h1 className="text-base font-semibold text-red-900">Drive Unavailable</h1>
-              <p className="mt-1 text-sm text-red-700">{error}</p>
+            <div className="flex-1">
+              <h1 className="text-base font-semibold text-red-900">{errorInfo.title}</h1>
+              <p className="mt-1 text-sm text-red-700">{errorInfo.message}</p>
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                {errorInfo.retryable && (
+                  <button
+                    type="button"
+                    onClick={loadDriveDetails}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-800"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Retry
+                  </button>
+                )}
+                <Link
+                  to="/student/drives"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-red-800 hover:bg-red-100/60"
+                >
+                  Browse Open Drives
+                </Link>
+              </div>
             </div>
           </div>
         </div>
@@ -172,12 +291,27 @@ export default function DriveDetails() {
     );
   }
 
-  const companyName = drive?.companyName || eligibility?.companyName || 'Recruiting Company';
-  const jobTitle = drive?.jobTitle || eligibility?.jobTitle || `Placement Drive #${driveId}`;
-  const allSkillsFromEligibility = [
+  const companyName = drive.companyName || eligibility?.companyName || 'Recruiting Company';
+  const jobTitle = drive.jobTitle || eligibility?.jobTitle || `Placement Drive #${driveId}`;
+  const eligibilitySkillBadges = [
     ...(eligibility?.matchedSkills || []).map((skill) => ({ skill, matched: true })),
     ...(eligibility?.missingSkills || []).map((skill) => ({ skill, matched: false })),
   ];
+  const fallbackSkills = (drive.requiredSkills || []).map((skill) => ({
+    skill,
+    matched: null,
+  }));
+  const selectionSteps = parseSelectionProcessSteps(drive.selectionProcess);
+  const officialBranches = formatOfficialEligibleBranches(drive.eligibleBranches);
+  const skillTags =
+    eligibilitySkillBadges.length > 0 ? eligibilitySkillBadges : fallbackSkills;
+
+  const eligibilityItems = buildEligibilityRequirementItems({
+    drive,
+    eligibility,
+    studentProfile,
+  });
+  const metRequirements = eligibilityItems.filter((item) => item.passed);
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -241,6 +375,7 @@ export default function DriveDetails() {
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                 {companyName}
+                {drive.companyIndustry ? ` · ${drive.companyIndustry}` : ''}
               </p>
               <h1 className="mt-0.5 text-2xl font-bold text-slate-900">{jobTitle}</h1>
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -263,6 +398,12 @@ export default function DriveDetails() {
                     {formatEnumLabel(drive.workMode)}
                   </span>
                 )}
+                <span
+                  role="status"
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${windowStatus.badgeClass}`}
+                >
+                  {windowStatus.label}
+                </span>
                 {existingApplication && (
                   <span
                     className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
@@ -278,11 +419,21 @@ export default function DriveDetails() {
 
           <div className="flex flex-col items-stretch gap-2 lg:items-end">
             {existingApplication ? (
-              <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900">
-                Already submitted ({formatEnumLabel(existingApplication.status)})
-                {existingApplication.appliedAt && ` on ${formatDateTime(existingApplication.appliedAt)}`}
+              <div className="space-y-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900">
+                <p className="font-semibold">
+                  Application Status: {formatEnumLabel(existingApplication.status)}
+                </p>
+                {existingApplication.appliedAt && (
+                  <p>Submitted on {formatDateTime(existingApplication.appliedAt)}</p>
+                )}
+                <Link
+                  to="/student/applications"
+                  className="inline-block font-semibold text-blue-800 underline"
+                >
+                  View in My Applications
+                </Link>
               </div>
-            ) : (
+            ) : showApplyButton ? (
               <button
                 type="button"
                 disabled={!canApply}
@@ -296,91 +447,157 @@ export default function DriveDetails() {
                 )}
                 {applying ? 'Submitting Application...' : 'Apply Now'}
               </button>
-            )}
-
-            {!existingApplication && !isDriveOpen && (
-              <span className="text-xs text-red-600">
-                Applications are not currently open for this drive.
-              </span>
+            ) : (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-700">
+                {windowStatus.state !== 'OPEN'
+                  ? windowStatus.state === 'UPCOMING'
+                    ? `Applications open on ${formatDateTime(drive.applicationOpeningDate)}`
+                    : 'Applications are currently closed for this drive.'
+                  : 'Apply is unavailable until all eligibility requirements are met.'}
+              </div>
             )}
           </div>
         </div>
 
-        {/* Key Metrics */}
-        {drive ? (
-          <div className="mt-6 grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 sm:grid-cols-2 lg:grid-cols-4">
-            <DetailStat
-              icon={IndianRupee}
-              label="Compensation"
-              value={formatCompensation(drive)}
-            />
-            <DetailStat
-              icon={MapPin}
-              label="Location"
-              value={`${drive.jobLocation} (${formatEnumLabel(drive.workMode)})`}
-            />
-            <DetailStat
-              icon={Users}
-              label="Vacancies"
-              value={`${drive.vacancies ?? 'N/A'}`}
-            />
-            <DetailStat
-              icon={CalendarClock}
-              label="Application Closes"
-              value={formatDateTime(drive.applicationClosingDate)}
-            />
-          </div>
-        ) : (
-          <div className="mt-5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <span>
-              Detailed open-drive metadata is only available while the drive is currently open (`GET /drives/open`).
-            </span>
-          </div>
-        )}
+        {/* A. Drive Overview Key Facts */}
+        <div className="mt-6 grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 sm:grid-cols-2 lg:grid-cols-4">
+          <DetailStat
+            icon={IndianRupee}
+            label="Compensation"
+            value={formatCompensation(drive)}
+          />
+          <DetailStat
+            icon={MapPin}
+            label="Location"
+            value={`${drive.jobLocation} (${formatEnumLabel(drive.workMode)})`}
+          />
+          <DetailStat
+            icon={Users}
+            label="Vacancies"
+            value={`${drive.vacancies ?? 'N/A'}`}
+          />
+          <DetailStat
+            icon={CalendarClock}
+            label="Application Window"
+            value={`${formatDateTime(drive.applicationOpeningDate)} – ${formatDateTime(
+              drive.applicationClosingDate
+            )}`}
+          />
+        </div>
       </section>
 
-      {/* Drive Overview & Criteria */}
+      {/* Main Content Sections & Live Eligibility */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <section className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Drive Criteria & Role Overview
-            </h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Student-accessible summary attributes and academic requirements.
-            </p>
-          </div>
+        <div className="space-y-6 lg:col-span-2">
+          {/* B. Job Description */}
+          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 className="text-base font-semibold text-slate-900">Job Description</h2>
+            {drive.jobDescription ? (
+              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                {drive.jobDescription}
+              </p>
+            ) : (
+              <p className="mt-2 text-sm text-slate-500">
+                No detailed job description provided.
+              </p>
+            )}
+          </section>
 
-          {drive && (
-            <div className="grid grid-cols-1 gap-4 rounded-lg border border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-2">
+          {/* C. Compensation */}
+          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 className="text-base font-semibold text-slate-900">Compensation</h2>
+            <dl className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3.5">
+                <dt className="text-xs font-medium text-slate-500">Package / Stipend</dt>
+                <dd className="mt-1 text-sm font-semibold text-slate-900">
+                  {formatCompensation(drive)}
+                </dd>
+              </div>
+              {drive.salaryDetails && (
+                <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3.5">
+                  <dt className="text-xs font-medium text-slate-500">
+                    Additional Salary Details
+                  </dt>
+                  <dd className="mt-1 whitespace-pre-line text-sm text-slate-800">
+                    {drive.salaryDetails}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+
+          {/* D. Required Skills */}
+          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 className="text-base font-semibold text-slate-900">Required Skills</h2>
+            {skillTags.length === 0 ? (
+              <p className="mt-2 text-sm text-slate-500">
+                No specific required skills listed for this drive.
+              </p>
+            ) : (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {skillTags.map(({ skill, matched }) => (
+                  <span
+                    key={skill}
+                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium ${
+                      matched === true
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : matched === false
+                          ? 'border-red-200 bg-red-50 text-red-700'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    {matched === true && <CheckCircle2 className="h-3.5 w-3.5" />}
+                    {matched === false && <XCircle className="h-3.5 w-3.5" />}
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* E. Selection Process */}
+          {selectionSteps.length > 0 && (
+            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h2 className="text-base font-semibold text-slate-900">Selection Process</h2>
+              <ol className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {selectionSteps.map((step, index) => (
+                  <li
+                    key={`${index}-${step}`}
+                    className="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50/70 p-3"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">
+                      {index + 1}
+                    </span>
+                    <span className="pt-0.5 text-sm font-medium text-slate-800">{step}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {/* F. Eligibility Information */}
+          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 className="text-base font-semibold text-slate-900">
+              Eligibility Information
+            </h2>
+            <div className="mt-3 grid grid-cols-1 gap-4 rounded-lg border border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-2">
               <div>
                 <p className="text-xs font-medium text-slate-500">Minimum CGPA</p>
-                <p className="mt-0.5 text-sm font-semibold text-slate-900">{drive.minCgpa}</p>
+                <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                  {drive.minCgpa ?? 'N/A'}
+                </p>
               </div>
               <div>
                 <p className="text-xs font-medium text-slate-500">Max Active Backlogs</p>
                 <p className="mt-0.5 text-sm font-semibold text-slate-900">
-                  {drive.maxActiveBacklogs}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-slate-500">Opening Date</p>
-                <p className="mt-0.5 text-sm font-medium text-slate-800">
-                  {formatDateTime(drive.applicationOpeningDate)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-slate-500">Closing Date</p>
-                <p className="mt-0.5 text-sm font-medium text-slate-800">
-                  {formatDateTime(drive.applicationClosingDate)}
+                  {drive.maxActiveBacklogs ?? 'N/A'}
                 </p>
               </div>
               <div>
                 <p className="text-xs font-medium text-slate-500">Eligible Branches</p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {drive.eligibleBranches?.length > 0 ? (
-                    drive.eligibleBranches.map((b) => (
+                  {officialBranches.length > 0 ? (
+                    officialBranches.map((b) => (
                       <span
                         key={b}
                         className="rounded-md bg-white px-2 py-0.5 text-xs font-medium text-slate-700 shadow-xs"
@@ -389,7 +606,7 @@ export default function DriveDetails() {
                       </span>
                     ))
                   ) : (
-                    <span className="text-xs text-slate-500">All branches</span>
+                    <span className="text-xs text-slate-500">None specified</span>
                   )}
                 </div>
               </div>
@@ -411,45 +628,8 @@ export default function DriveDetails() {
                 </div>
               </div>
             </div>
-          )}
-
-          {/* Required Skills (from DriveEligibilityResponse) */}
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">Required Skills Match</h3>
-            {allSkillsFromEligibility.length === 0 ? (
-              <p className="mt-1 text-xs text-slate-500">
-                No specific required skills listed or eligibility check pending.
-              </p>
-            ) : (
-              <div className="mt-2 flex flex-wrap gap-2">
-                {allSkillsFromEligibility.map(({ skill, matched }) => (
-                  <span
-                    key={skill}
-                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium ${
-                      matched
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-red-200 bg-red-50 text-red-700'
-                    }`}
-                  >
-                    {matched ? (
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <XCircle className="h-3.5 w-3.5" />
-                    )}
-                    {skill}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
-            <span>
-              Extended role description, selection rounds, and salary breakdown from the admin-only `/drives/{driveId}` endpoint are not exposed directly on the student `/drives/open` endpoint.
-            </span>
-          </div>
-        </section>
+          </section>
+        </div>
 
         {/* Live Eligibility Breakdown */}
         <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -457,6 +637,7 @@ export default function DriveDetails() {
             <h2 className="text-base font-semibold text-slate-900">Eligibility Check</h2>
             {eligibility && (
               <span
+                role="status"
                 className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                   eligibility.eligible
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -479,31 +660,62 @@ export default function DriveDetails() {
           </div>
 
           {eligibilityError ? (
-            <div className="space-y-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+            <div role="alert" className="space-y-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
               <p>{eligibilityError}</p>
-              <Link
-                to="/student/profile"
-                className="inline-block font-semibold text-blue-700 hover:underline"
-              >
-                Go to Student Profile
-              </Link>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleRecheckEligibility}
+                  disabled={checkingEligibility}
+                  className="inline-flex items-center gap-1 rounded-md bg-amber-800 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-900 disabled:opacity-60"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Retry Check
+                </button>
+                <Link
+                  to="/student/profile"
+                  className="inline-block font-semibold text-blue-700 hover:underline"
+                >
+                  Go to Student Profile
+                </Link>
+              </div>
             </div>
           ) : eligibility ? (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              {studentProfile && (
+                <div className="flex flex-wrap gap-2 text-[11px]">
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-medium text-slate-700">
+                    Verification: {formatEnumLabel(studentProfile.verificationStatus)}
+                  </span>
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-medium text-slate-700">
+                    Placement: {formatEnumLabel(studentProfile.placementStatus)}
+                  </span>
+                </div>
+              )}
+
               <ul className="space-y-2 text-xs">
-                <EligibilityRow label="Application Window" passed={eligibility.applicationWindowOpen} />
-                <EligibilityRow label="Profile Verified" passed={eligibility.verificationPassed} />
-                <EligibilityRow label="Unplaced Status" passed={eligibility.placementStatusPassed} />
-                <EligibilityRow label="Minimum CGPA" passed={eligibility.cgpaPassed} />
-                <EligibilityRow label="Active Backlogs" passed={eligibility.backlogsPassed} />
-                <EligibilityRow label="Branch Match" passed={eligibility.branchPassed} />
-                <EligibilityRow label="Graduation Year" passed={eligibility.graduationYearPassed} />
-                <EligibilityRow label="Required Skills" passed={eligibility.skillsPassed} />
+                {eligibilityItems.map((item) => (
+                  <EligibilityRow
+                    key={item.key}
+                    label={item.label}
+                    requiredValue={item.requiredValue}
+                    studentValue={item.studentValue}
+                    passed={item.passed}
+                  />
+                ))}
               </ul>
 
+              {metRequirements.length > 0 && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+                  <p className="text-xs font-semibold text-emerald-900">
+                    Eligible Requirements ({metRequirements.length} of {eligibilityItems.length})
+                  </p>
+                </div>
+              )}
+
               {eligibility.reasons?.length > 0 && (
-                <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3">
-                  <p className="text-xs font-semibold text-red-900">Eligibility Requirements Not Met:</p>
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3">
+                  <p className="text-xs font-semibold text-red-900">Missing Requirements:</p>
                   <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-red-700">
                     {eligibility.reasons.map((reason, idx) => (
                       <li key={idx}>{reason}</li>
@@ -526,6 +738,13 @@ export default function DriveDetails() {
 }
 
 function DetailStat({ icon: Icon, label, value }) {
+  const eligibilityItems = buildEligibilityRequirementItems({
+    drive,
+    eligibility,
+    studentProfile,
+  });
+  const metRequirements = eligibilityItems.filter((item) => item.passed);
+
   return (
     <div className="flex items-start gap-2.5">
       <div className="rounded-lg bg-slate-100 p-2 text-slate-600">
@@ -539,21 +758,33 @@ function DetailStat({ icon: Icon, label, value }) {
   );
 }
 
-function EligibilityRow({ label, passed }) {
+function EligibilityRow({ label, requiredValue, studentValue, passed }) {
+  const eligibilityItems = buildEligibilityRequirementItems({
+    drive,
+    eligibility,
+    studentProfile,
+  });
+  const metRequirements = eligibilityItems.filter((item) => item.passed);
+
   return (
-    <li className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2">
-      <span className="font-medium text-slate-700">{label}</span>
-      {passed ? (
-        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          Pass
-        </span>
-      ) : (
-        <span className="inline-flex items-center gap-1 font-semibold text-red-600">
-          <XCircle className="h-3.5 w-3.5" />
-          Fail
-        </span>
-      )}
+    <li className="rounded-lg bg-slate-50 px-3 py-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium text-slate-700">{label}</span>
+        {passed ? (
+          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            Pass
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 font-semibold text-red-600">
+            <XCircle className="h-3.5 w-3.5" />
+            Fail
+          </span>
+        )}
+      </div>
+      <p className="mt-0.5 text-[11px] text-slate-500">
+        Required: {requiredValue} · You: {studentValue}
+      </p>
     </li>
   );
 }

@@ -541,18 +541,68 @@ Response (`200 OK`): Returns `ApiResponse<CompanyProfileResponse>` with updated 
 
 ## Phase 4: Placement Drive Management Endpoints (`/api/v1/drives`)
 
+All `/api/v1/drives/**` endpoints require Bearer JWT authentication (`401 Unauthorized` when missing or invalid).
+
 ### Endpoint Summary
 
 | Method | Endpoint | Required Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/drives` | `SUPER_ADMIN` | Create a placement drive for a `VERIFIED` company (`201 Created`) |
-| `GET` | `/api/v1/drives` | `SUPER_ADMIN` | List all drives with pagination and filters (`companyId`, `status`, `workMode`, `employmentType`, `branch`, `graduationYear`, `minCtcLpa`, `search`) |
-| `GET` | `/api/v1/drives/{driveId}` | `SUPER_ADMIN` | Get full placement drive details |
+| `POST` | `/api/v1/drives` | `SUPER_ADMIN` | Create a placement drive for a `VERIFIED` and `enabled` company (`201 Created`) |
+| `GET` | `/api/v1/drives` | `SUPER_ADMIN`, `BRANCH_ADMIN` | List drives with pagination, sorting, and filters (`companyId`, `status`, `workMode`, `employmentType`, `branch`, `graduationYear`, `minCtcLpa`, `search`). Branch-scoped for `BRANCH_ADMIN` |
+| `GET` | `/api/v1/drives/{driveId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Get full placement drive details (`PlacementDriveResponse`). `403` for `BRANCH_ADMIN` if drive does not include assigned branch |
 | `PUT` | `/api/v1/drives/{driveId}` | `SUPER_ADMIN` | Update a placement drive (`COMPLETED`/`CANCELLED` drives locked) |
 | `PATCH` | `/api/v1/drives/{driveId}/status` | `SUPER_ADMIN` | Change drive status (`DRAFT`, `OPEN`, `CLOSED`, `COMPLETED`, `CANCELLED`) |
 | `DELETE` | `/api/v1/drives/{driveId}` | `SUPER_ADMIN` | Delete a placement drive |
-| `GET` | `/api/v1/drives/open` | `STUDENT` | Browse currently open drives for verified companies within active application windows |
-| `GET` | `/api/v1/drives/{driveId}/eligibility` | `STUDENT` | Evaluate student eligibility across verification, placement status, window, CGPA, backlogs, branch, graduation year, and required skills |
+| `GET` | `/api/v1/drives/open` | `STUDENT` | Browse currently `OPEN` drives eligible for the student's authoritative database branch (`workMode`, `employmentType`, `branch`, `graduationYear`, `search`) |
+| `GET` | `/api/v1/drives/open/{driveId}` | `STUDENT` | Get full `PlacementDriveResponse` for an `OPEN` drive eligible for the student's authoritative branch |
+| `GET` | `/api/v1/drives/{driveId}/eligibility` | `STUDENT` | Evaluate student eligibility (`DriveEligibilityResponse`) for an accessible drive in the student's branch |
+
+### Role-Based Authorization
+
+* **`SUPER_ADMIN`**: Full placement drive lifecycle management (`POST`, `PUT`, `PATCH`, `DELETE`, `GET`) across all eight official branches.
+* **`BRANCH_ADMIN`**: Read-only access to `GET /api/v1/drives` and `GET /api/v1/drives/{driveId}` scoped to their database-assigned `User.branch`. If a `branch` query param is supplied for another branch, or if `GET /api/v1/drives/{driveId}` targets a drive without their assigned branch (or with empty `eligibleBranches`), the backend returns `403 Forbidden`. Cannot create, edit, delete, or change drive status (`403 Forbidden`).
+* **`STUDENT`**: Can browse open drives (`GET /api/v1/drives/open`), view full open drive details (`GET /api/v1/drives/open/{driveId}`), evaluate eligibility (`GET /api/v1/drives/{driveId}/eligibility`), and apply via `POST /api/v1/applications`.
+* **`COMPANY`**: No access to admin or student `/api/v1/drives/**` endpoints (`403 Forbidden`).
+
+### Official Branch Rules
+
+* Only the eight official JECRC Foundation branches are permitted: `CSE`, `IT`, `CSAI`, `ME`, `CE`, `EE`, `AIDS`, `ECE`.
+* `CSE` and `CSAI` are independent branches and are never merged.
+* `AI` is **not** an independent branch and is rejected with `400 Bad Request` on create/update.
+* `BRANCH_ADMIN` scope is always resolved from authenticated database records (`AdminScopeResolver`).
+* `STUDENT` branch is always resolved from authoritative database records (`User.branch` -> institutional email policy -> `Student.branch`). Passing a conflicting `branch` query parameter on `GET /api/v1/drives/open` returns `403 Forbidden`.
+* Multi-branch drives are visible only to students and `BRANCH_ADMIN` users whose branch is included in `eligibleBranches`.
+
+### Company Eligibility, Pagination & Sorting
+
+* Creating a drive or keeping/transitioning a drive to `OPEN` requires `company.verificationStatus == VERIFIED` **and** `company.user.enabled == true`. Disabled verified companies are rejected (`400 Bad Request` / `403 Forbidden`).
+* `GET /api/v1/drives` and `GET /api/v1/drives/open` expand `page`, `size`, and `sort` as individual query parameters.
+* **Allowed sort properties** (`ALLOWED_ADMIN_SORT_PROPERTIES` / `ALLOWED_OPEN_SORT_PROPERTIES`): `id`, `jobTitle`, `jobLocation`, `workMode`, `employmentType`, `ctcLpa`, `stipendMonthly`, `minCgpa`, `maxActiveBacklogs`, `vacancies`, `applicationOpeningDate`, `applicationClosingDate`, `status`, `createdAt`, `updatedAt`, `company.companyName`. Unsupported sort properties return `400 Bad Request`.
+* **HTTP status codes**: `200 OK`, `201 Created` (`POST`), `400 Bad Request` (validation, compensation, date, branch, or sort errors), `401 Unauthorized` (unauthenticated), `403 Forbidden` (role/branch/company-account/closed-drive access denied), `404 Not Found` (missing drive, company, or student profile).
+
+### Eligibility & Application Integration
+
+* `GET /api/v1/drives/{driveId}/eligibility` evaluates all rules without mutating state and returns `DriveEligibilityResponse`:
+  * `eligible`: overall boolean decision (`true` only when every check passes).
+  * `applicationWindowOpen`: drive is `OPEN` and `applicationOpeningDate <= now <= applicationClosingDate`.
+  * `verificationPassed`: student `verificationStatus == VERIFIED`.
+  * `placementStatusPassed`: student `placementStatus == UNPLACED`.
+  * `cgpaPassed`: `student.cgpa >= drive.minCgpa`.
+  * `backlogsPassed`: `student.activeBacklogs <= drive.maxActiveBacklogs`.
+  * `branchPassed`: student's authoritative branch is in `drive.eligibleBranches`.
+  * `graduationYearPassed`: `drive.eligibleGraduationYears` is empty or contains `student.graduationYear`.
+  * `skillsPassed`, `matchedSkills`, `missingSkills`: case-insensitive comparison against `drive.requiredSkills`.
+  * `reasons`: human-readable list of unmet requirements when `eligible == false`.
+* Cross-branch drives and `DRAFT`/`CANCELLED` drives return `403 Forbidden` before eligibility details are disclosed.
+* Submitting an application via `POST /api/v1/applications` re-evaluates eligibility, enforces open window and active resume policy (`app.application.require-active-resume`, default `false`), and prevents duplicate applications (`409 Conflict`).
+
+### Automatic Placement Drive Closure
+
+* `PlacementDriveClosureScheduler` periodically transitions expired `OPEN` drives (`applicationClosingDate < now`) to `CLOSED` via an atomic bulk update (`PlacementDriveRepository.closeExpiredOpenDrives`) and updates `updatedAt`.
+* `DRAFT`, `COMPLETED`, `CANCELLED`, non-expired `OPEN` drives, and all existing student applications are preserved unchanged.
+* Scheduler properties in `application.properties`:
+  * `app.drive.closure-scheduler-enabled=${DRIVE_CLOSURE_SCHEDULER_ENABLED:true}` (enable/disable automatic closure).
+  * `app.drive.closure-check-interval-ms=${DRIVE_CLOSURE_CHECK_INTERVAL_MS:60000}` (execution delay in milliseconds; default `60000` ms).
 
 ### Example Payloads
 
@@ -572,7 +622,7 @@ Request body:
   "salaryDetails": "13 LPA Base + 2 LPA Joining Bonus",
   "minCgpa": 7.5,
   "maxActiveBacklogs": 0,
-  "eligibleBranches": ["CSE", "IT", "ECE"],
+  "eligibleBranches": ["CSE", "IT", "CSAI"],
   "eligibleGraduationYears": [2027],
   "requiredSkills": ["Java", "Spring Boot", "MySQL"],
   "vacancies": 10,
@@ -583,7 +633,7 @@ Request body:
 }
 ```
 
-Response (`201 Created` / `200 OK`):
+Response (`201 Created` / `200 OK` — `PlacementDriveResponse`, also returned by `GET /api/v1/drives/{driveId}` and `GET /api/v1/drives/open/{driveId}`):
 ```json
 {
   "success": true,
@@ -605,7 +655,7 @@ Response (`201 Created` / `200 OK`):
     "salaryDetails": "13 LPA Base + 2 LPA Joining Bonus",
     "minCgpa": 7.5,
     "maxActiveBacklogs": 0,
-    "eligibleBranches": ["CSE", "IT", "ECE"],
+    "eligibleBranches": ["CSE", "IT", "CSAI"],
     "eligibleGraduationYears": [2027],
     "requiredSkills": ["Java", "Spring Boot", "MySQL"],
     "vacancies": 10,

@@ -1,5 +1,10 @@
 package com.placement.placement.service;
 
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
+import com.placement.auth.entity.UserRole;
+import com.placement.auth.service.InstitutionalEmailPolicy;
+import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.placement.dto.DriveEligibilityResponse;
 import com.placement.placement.entity.PlacementDrive;
@@ -20,9 +25,17 @@ public class DriveEligibilityCalculator {
     public DriveEligibilityResponse evaluate(Student student, PlacementDrive drive, LocalDateTime now) {
         List<String> reasons = new ArrayList<>();
 
-        boolean companyVerified = drive.getCompany().getVerificationStatus() == CompanyVerificationStatus.VERIFIED;
+        boolean companyVerified = drive.getCompany() != null
+                && drive.getCompany().getVerificationStatus() == CompanyVerificationStatus.VERIFIED;
         if (!companyVerified) {
             reasons.add("Recruiting company is not currently verified");
+        }
+
+        boolean companyEnabled = drive.getCompany() != null
+                && drive.getCompany().getUser() != null
+                && drive.getCompany().getUser().isEnabled();
+        if (!companyEnabled) {
+            reasons.add("Recruiting company account is currently disabled");
         }
 
         boolean applicationWindowOpen = drive.isApplicationWindowOpen(now);
@@ -54,9 +67,13 @@ public class DriveEligibilityCalculator {
                     + " (your active backlogs: " + student.getActiveBacklogs() + ")");
         }
 
-        boolean branchPassed = isBranchEligible(student.getBranch(), drive.getEligibleBranches());
+        DepartmentBranch authoritativeBranch = resolveAuthoritativeStudentBranch(student);
+        boolean branchPassed = isBranchEligible(authoritativeBranch, drive.getEligibleBranches());
         if (!branchPassed) {
-            reasons.add("Your branch (" + student.getBranch() + ") is not in the eligible branches: "
+            String displayBranch = authoritativeBranch != null
+                    ? authoritativeBranch.getCode()
+                    : student.getBranch();
+            reasons.add("Your branch (" + displayBranch + ") is not in the eligible branches: "
                     + drive.getEligibleBranches());
         }
 
@@ -77,6 +94,7 @@ public class DriveEligibilityCalculator {
         }
 
         boolean eligible = companyVerified
+                && companyEnabled
                 && applicationWindowOpen
                 && verificationPassed
                 && placementStatusPassed
@@ -106,16 +124,37 @@ public class DriveEligibilityCalculator {
                 .build();
     }
 
-    private boolean isBranchEligible(String studentBranch, Set<String> eligibleBranches) {
-        if (eligibleBranches == null || eligibleBranches.isEmpty()) {
-            return true;
+    /**
+     * Resolves a student's canonical JECRC Foundation branch from authoritative DB records,
+     * preferring User.branch, then institutional email policy, then Student.branch.
+     */
+    public static DepartmentBranch resolveAuthoritativeStudentBranch(Student student) {
+        if (student == null) {
+            return null;
         }
-        if (studentBranch == null || studentBranch.isBlank()) {
+        User user = student.getUser();
+        if (user != null) {
+            if (user.getBranch() != null) {
+                return user.getBranch();
+            }
+            if (user.getRole() == UserRole.STUDENT) {
+                Optional<DepartmentBranch> derived = InstitutionalEmailPolicy
+                        .evaluate(UserRole.STUDENT, user.getEmail(), false)
+                        .branch();
+                if (derived.isPresent()) {
+                    return derived.get();
+                }
+            }
+        }
+        return DepartmentBranch.fromCode(student.getBranch()).orElse(null);
+    }
+
+    private boolean isBranchEligible(DepartmentBranch studentBranch, Set<String> eligibleBranches) {
+        if (studentBranch == null || eligibleBranches == null || eligibleBranches.isEmpty()) {
             return false;
         }
-        String normalizedStudentBranch = studentBranch.trim().toLowerCase(Locale.ROOT);
         for (String allowed : eligibleBranches) {
-            if (allowed != null && allowed.trim().toLowerCase(Locale.ROOT).equals(normalizedStudentBranch)) {
+            if (DepartmentBranch.fromCode(allowed).map(studentBranch::equals).orElse(false)) {
                 return true;
             }
         }

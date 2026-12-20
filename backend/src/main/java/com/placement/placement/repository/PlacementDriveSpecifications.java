@@ -64,6 +64,7 @@ public final class PlacementDriveSpecifications {
 
             predicates.add(cb.equal(root.get("status"), DriveStatus.OPEN));
             predicates.add(cb.equal(root.get("company").get("verificationStatus"), CompanyVerificationStatus.VERIFIED));
+            predicates.add(cb.isTrue(root.get("company").get("user").get("enabled")));
             predicates.add(cb.lessThanOrEqualTo(root.get("applicationOpeningDate"), now));
             predicates.add(cb.greaterThanOrEqualTo(root.get("applicationClosingDate"), now));
 

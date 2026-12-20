@@ -1,5 +1,6 @@
 package com.placement.dashboard.service;
 
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.RecruiterInfo;
@@ -87,8 +88,13 @@ public class DashboardService {
                         "Student profile not found for user id: " + userId
                 ));
 
-        long openDrivesCount = dashboardQueryRepository.countCurrentlyOpenDrives(currentNow);
-        long eligibleDrivesCount = countEligibleOpenDrives(student, currentNow);
+        DepartmentBranch authoritativeBranch = DriveEligibilityCalculator.resolveAuthoritativeStudentBranch(student);
+        long openDrivesCount = authoritativeBranch != null
+                ? dashboardQueryRepository.countCurrentlyOpenDrivesForBranch(authoritativeBranch.getCode(), currentNow)
+                : 0L;
+        long eligibleDrivesCount = authoritativeBranch != null
+                ? countEligibleOpenDrives(student, authoritativeBranch.getCode(), currentNow)
+                : 0L;
 
         ProfileOverview profileOverview = ProfileOverview.builder()
                 .studentId(student.getId())
@@ -186,12 +192,14 @@ public class DashboardService {
                 .build();
     }
 
-    private long countEligibleOpenDrives(Student student, LocalDateTime currentNow) {
+    private long countEligibleOpenDrives(Student student, String authoritativeBranch, LocalDateTime currentNow) {
         if (student.getVerificationStatus() != VerificationStatus.VERIFIED
                 || student.getPlacementStatus() != PlacementStatus.UNPLACED) {
             return 0L;
         }
-        List<PlacementDrive> candidates = dashboardQueryRepository.findCandidateOpenDrivesForEligibility(student, currentNow);
+        List<PlacementDrive> candidates = dashboardQueryRepository.findCandidateOpenDrivesForEligibility(
+                student, authoritativeBranch, currentNow
+        );
         return candidates.stream()
                 .filter(drive -> eligibilityCalculator.evaluate(student, drive, currentNow).isEligible())
                 .count();

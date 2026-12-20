@@ -26,6 +26,7 @@ export function AdminDriveDetailsModal({
   loading,
   error,
   drive,
+  canManage = false,
   busyAction = '',
   statusError = '',
   onClose,
@@ -61,12 +62,12 @@ export function AdminDriveDetailsModal({
 
   const handleStatusFormSubmit = (e) => {
     e.preventDefault();
-    if (!drive || !editable) return;
+    if (!drive || !editable || !canManage) return;
     setConfirmStatusOpen(true);
   };
 
   const handleConfirmedStatusUpdate = async () => {
-    if (!drive) return;
+    if (!drive || !canManage) return;
     await onUpdateStatus?.(drive.id, targetStatus);
     setConfirmStatusOpen(false);
   };
@@ -213,58 +214,60 @@ export function AdminDriveDetailsModal({
                   </div>
                 </section>
 
-                <section className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Change Drive Status
-                  </h3>
-                  {statusError && (
-                    <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-800">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                      <span>{statusError}</span>
-                    </div>
-                  )}
-                  {!editable ? (
-                    <p className="mt-2 text-xs text-slate-600">
-                      Drives in terminal status <strong>{formatEnumLabel(drive.status)}</strong> cannot be edited or reopened.
-                    </p>
-                  ) : (
-                    <form
-                      onSubmit={handleStatusFormSubmit}
-                      className="mt-3 flex flex-wrap items-end gap-3"
-                    >
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700">
-                          Target Drive Status
-                        </label>
-                        <select
-                          value={targetStatus}
-                          onChange={(e) => setTargetStatus(e.target.value)}
-                          className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                        >
-                          {DRIVE_STATUS_OPTIONS.filter((o) => o.value).map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                {canManage && (
+                  <section className="rounded-xl border border-slate-200 p-4">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Change Drive Status
+                    </h3>
+                    {statusError && (
+                      <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-800">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                        <span>{statusError}</span>
                       </div>
-                      <button
-                        type="submit"
-                        disabled={Boolean(busyAction)}
-                        className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                    )}
+                    {!editable ? (
+                      <p className="mt-2 text-xs text-slate-600">
+                        Drives in terminal status <strong>{formatEnumLabel(drive.status)}</strong> cannot be edited or reopened.
+                      </p>
+                    ) : (
+                      <form
+                        onSubmit={handleStatusFormSubmit}
+                        className="mt-3 flex flex-wrap items-end gap-3"
                       >
-                        Update Status
-                      </button>
-                    </form>
-                  )}
-                </section>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700">
+                            Target Drive Status
+                          </label>
+                          <select
+                            value={targetStatus}
+                            onChange={(e) => setTargetStatus(e.target.value)}
+                            className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                          >
+                            {DRIVE_STATUS_OPTIONS.filter((o) => o.value).map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={Boolean(busyAction)}
+                          className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                        >
+                          Update Status
+                        </button>
+                      </form>
+                    )}
+                  </section>
+                )}
               </>
             ) : null}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-6 py-4">
             <div className="flex flex-wrap items-center gap-2">
-              {drive && (
+              {drive && canManage && (
                 <>
                   <Link
                     to={`/admin/applications?driveId=${drive.id}`}
@@ -314,18 +317,20 @@ export function AdminDriveDetailsModal({
         </div>
       </div>
 
-      <ConfirmDialog
-        open={confirmStatusOpen}
-        title="Confirm Drive Status Transition"
-        description={`Change status of "${drive?.jobTitle}" from ${drive?.status} to ${targetStatus}?`}
-        confirmLabel={`Set ${targetStatus}`}
-        variant={targetStatus === 'CANCELLED' ? 'danger' : 'primary'}
-        confirmLoading={busyAction === 'status'}
-        onConfirm={handleConfirmedStatusUpdate}
-        onCancel={() => {
-          if (busyAction !== 'status') setConfirmStatusOpen(false);
-        }}
-      />
+      {canManage && (
+        <ConfirmDialog
+          open={confirmStatusOpen}
+          title="Confirm Drive Status Transition"
+          description={`Change status of "${drive?.jobTitle}" from ${drive?.status} to ${targetStatus}?`}
+          confirmLabel={`Set ${targetStatus}`}
+          variant={targetStatus === 'CANCELLED' ? 'danger' : 'primary'}
+          confirmLoading={busyAction === 'status'}
+          onConfirm={handleConfirmedStatusUpdate}
+          onCancel={() => {
+            if (busyAction !== 'status') setConfirmStatusOpen(false);
+          }}
+        />
+      )}
     </>
   );
 }

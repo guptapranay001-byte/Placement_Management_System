@@ -5,11 +5,16 @@ import {
   WORK_MODE_OPTIONS,
 } from '../placement/driveFormatters';
 import {
+  DRIVE_BRANCH_OPTIONS,
   CREATE_DRIVE_STATUS_OPTIONS,
   DRIVE_STATUS_OPTIONS,
   buildDrivePayload,
+  clearEligibleBranches,
   createEmptyDriveForm,
   mapDriveResponseToForm,
+  normalizeEligibleBranches,
+  selectAllEligibleBranches,
+  toggleEligibleBranch,
   validateDriveForm,
 } from './driveUtils';
 
@@ -29,7 +34,12 @@ export function DriveFormModal({
 
   const [form, setForm] = useState(() => createEmptyDriveForm());
   const [clientErrors, setClientErrors] = useState({});
+  const [dismissedApiFields, setDismissedApiFields] = useState({});
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    setDismissedApiFields({});
+  }, [apiFieldErrors]);
 
   useEffect(() => {
     if (!open) return;
@@ -39,6 +49,7 @@ export function DriveFormModal({
       setForm(createEmptyDriveForm());
     }
     setClientErrors({});
+    setDismissedApiFields({});
     setFormError('');
   }, [open, isEdit, initialDrive]);
 
@@ -55,8 +66,10 @@ export function DriveFormModal({
 
   if (!open) return null;
 
-  const mergedErrors = { ...clientErrors, ...apiFieldErrors };
-  const err = (field) => mergedErrors[field];
+  const err = (field) =>
+    clientErrors[field] || (!dismissedApiFields[field] ? apiFieldErrors[field] : '');
+  const selectedBranches = normalizeEligibleBranches(form.eligibleBranches);
+  const allBranchesSelected = selectedBranches.length === DRIVE_BRANCH_OPTIONS.length;
 
   const statusOptions = isEdit
     ? DRIVE_STATUS_OPTIONS.filter((o) => o.value)
@@ -70,6 +83,22 @@ export function DriveFormModal({
       delete next[field];
       return next;
     });
+    setDismissedApiFields((prev) => {
+      if (!apiFieldErrors[field] || prev[field]) return prev;
+      return { ...prev, [field]: true };
+    });
+  };
+
+  const handleToggleBranch = (branchCode) => {
+    handleChange('eligibleBranches', toggleEligibleBranch(form.eligibleBranches, branchCode));
+  };
+
+  const handleSelectAllBranches = () => {
+    handleChange('eligibleBranches', selectAllEligibleBranches());
+  };
+
+  const handleClearAllBranches = () => {
+    handleChange('eligibleBranches', clearEligibleBranches());
   };
 
   const handleSubmit = async (e) => {
@@ -374,21 +403,120 @@ export function DriveFormModal({
                   )}
                 </div>
 
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700">
-                    Eligible Branches (comma-separated) <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. CSE, IT, ECE"
-                    value={form.eligibleBranchesText}
-                    onChange={(e) => handleChange('eligibleBranchesText', e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
+                <fieldset
+                  aria-invalid={Boolean(err('eligibleBranches'))}
+                  aria-describedby={
+                    err('eligibleBranches') ? 'drive-eligible-branches-error' : undefined
+                  }
+                  className={`sm:col-span-3 rounded-xl border p-4 ${
+                    err('eligibleBranches')
+                      ? 'border-red-300 bg-red-50/30'
+                      : 'border-slate-200 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <legend className="text-xs font-semibold text-slate-800">
+                        Eligible Branches <span className="text-red-500">*</span>
+                      </legend>
+                      <p className="text-[11px] text-slate-500">
+                        Select one or more official JECRC Foundation branches (CSE and CSAI are independent).
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        data-testid="selected-branches-count"
+                        className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700"
+                      >
+                        {selectedBranches.length} of {DRIVE_BRANCH_OPTIONS.length} selected
+                      </span>
+                      <button
+                        type="button"
+                        disabled={submitting || allBranchesSelected}
+                        onClick={handleSelectAllBranches}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Select All
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting || selectedBranches.length === 0}
+                        onClick={handleClearAllBranches}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {DRIVE_BRANCH_OPTIONS.map((branchOption) => {
+                      const isChecked = selectedBranches.includes(branchOption.value);
+                      const [, fullName] = branchOption.label.split(' — ');
+                      const inputId = `drive-branch-${branchOption.value}`;
+
+                      return (
+                        <label
+                          key={branchOption.value}
+                          htmlFor={inputId}
+                          className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-xs transition ${
+                            isChecked
+                              ? 'border-blue-600 bg-blue-50/70 text-blue-950'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          } ${submitting ? 'cursor-not-allowed opacity-60' : ''}`}
+                        >
+                          <input
+                            id={inputId}
+                            type="checkbox"
+                            name="eligibleBranches"
+                            value={branchOption.value}
+                            checked={isChecked}
+                            disabled={submitting}
+                            onChange={() => handleToggleBranch(branchOption.value)}
+                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                          />
+                          <span className="min-w-0">
+                            <span className="block font-semibold text-slate-900">
+                              {branchOption.value}
+                            </span>
+                            {fullName && (
+                              <span className="block text-[11px] leading-snug text-slate-500">
+                                {fullName}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2.5 text-xs">
+                    <span className="font-medium text-slate-600">Selected:</span>
+                    {selectedBranches.length === 0 ? (
+                      <span className="text-slate-400">No branches selected</span>
+                    ) : (
+                      selectedBranches.map((code) => (
+                        <span
+                          key={code}
+                          className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800"
+                        >
+                          {code}
+                        </span>
+                      ))
+                    )}
+                  </div>
+
                   {err('eligibleBranches') && (
-                    <p className="mt-1 text-xs text-red-600">{err('eligibleBranches')}</p>
+                    <p
+                      id="drive-eligible-branches-error"
+                      role="alert"
+                      className="mt-2 text-xs text-red-600"
+                    >
+                      {err('eligibleBranches')}
+                    </p>
                   )}
-                </div>
+                </fieldset>
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700">
@@ -437,7 +565,7 @@ export function DriveFormModal({
                   )}
                 </div>
 
-                <div>
+                <div className="sm:col-span-3">
                   <label className="block text-xs font-medium text-slate-700">
                     Selection Process
                   </label>

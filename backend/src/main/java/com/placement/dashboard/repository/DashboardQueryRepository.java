@@ -1,6 +1,7 @@
 package com.placement.dashboard.repository;
 
 import com.placement.application.entity.ApplicationStatus;
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.dashboard.dto.AdminDashboardResponse.*;
 import com.placement.dashboard.dto.CompanyDashboardResponse.*;
@@ -12,6 +13,7 @@ import com.placement.notification.entity.NotificationType;
 import com.placement.offer.entity.OfferStatus;
 import com.placement.placement.entity.DriveStatus;
 import com.placement.placement.entity.PlacementDrive;
+import com.placement.placement.service.DriveEligibilityCalculator;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -24,6 +26,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Optimized aggregate JPQL and DTO-scalar repository for Admin, Student, and Company dashboards.
@@ -340,6 +343,7 @@ public class DashboardQueryRepository {
                         from PlacementDrive d
                         where d.status = :open
                           and d.company.verificationStatus = :verified
+                          and d.company.user.enabled = true
                           and d.applicationOpeningDate <= :now
                           and d.applicationClosingDate >= :now
                         """, Long.class)
@@ -350,21 +354,66 @@ public class DashboardQueryRepository {
         return count != null ? count : 0L;
     }
 
-    public List<PlacementDrive> findCandidateOpenDrivesForEligibility(Student student, LocalDateTime now) {
-        return entityManager.createQuery("""
-                        select d
+    public long countCurrentlyOpenDrivesForBranch(String authoritativeBranch, LocalDateTime now) {
+        if (authoritativeBranch == null || authoritativeBranch.isBlank()) {
+            return 0L;
+        }
+        Long count = entityManager.createQuery("""
+                        select count(distinct d.id)
                         from PlacementDrive d
-                        join fetch d.company c
+                        join d.company c
+                        join c.user cu
+                        join d.eligibleBranches b
                         where d.status = :open
                           and c.verificationStatus = :verified
+                          and cu.enabled = true
                           and d.applicationOpeningDate <= :now
                           and d.applicationClosingDate >= :now
+                          and lower(b) = :branchLower
+                        """, Long.class)
+                .setParameter("open", DriveStatus.OPEN)
+                .setParameter("verified", CompanyVerificationStatus.VERIFIED)
+                .setParameter("now", now)
+                .setParameter("branchLower", authoritativeBranch.trim().toLowerCase(Locale.ROOT))
+                .getSingleResult();
+        return count != null ? count : 0L;
+    }
+
+    public List<PlacementDrive> findCandidateOpenDrivesForEligibility(Student student, LocalDateTime now) {
+        DepartmentBranch branch = DriveEligibilityCalculator.resolveAuthoritativeStudentBranch(student);
+        if (branch == null) {
+            return List.of();
+        }
+        return findCandidateOpenDrivesForEligibility(student, branch.getCode(), now);
+    }
+
+    public List<PlacementDrive> findCandidateOpenDrivesForEligibility(
+            Student student,
+            String authoritativeBranch,
+            LocalDateTime now
+    ) {
+        if (authoritativeBranch == null || authoritativeBranch.isBlank()) {
+            return List.of();
+        }
+        return entityManager.createQuery("""
+                        select distinct d
+                        from PlacementDrive d
+                        join fetch d.company c
+                        join fetch c.user cu
+                        join d.eligibleBranches b
+                        where d.status = :open
+                          and c.verificationStatus = :verified
+                          and cu.enabled = true
+                          and d.applicationOpeningDate <= :now
+                          and d.applicationClosingDate >= :now
+                          and lower(b) = :branchLower
                           and d.minCgpa <= :cgpa
                           and d.maxActiveBacklogs >= :activeBacklogs
                         """, PlacementDrive.class)
                 .setParameter("open", DriveStatus.OPEN)
                 .setParameter("verified", CompanyVerificationStatus.VERIFIED)
                 .setParameter("now", now)
+                .setParameter("branchLower", authoritativeBranch.trim().toLowerCase(Locale.ROOT))
                 .setParameter("cgpa", student.getCgpa() != null ? student.getCgpa() : BigDecimal.ZERO)
                 .setParameter("activeBacklogs", student.getActiveBacklogs() != null ? student.getActiveBacklogs() : 0)
                 .getResultList();

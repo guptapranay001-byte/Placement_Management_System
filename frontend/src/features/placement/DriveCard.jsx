@@ -10,9 +10,15 @@ import {
   ArrowRight,
   CheckCircle2,
 } from 'lucide-react';
-import { formatCompensation, formatDateTime, formatEnumLabel } from './driveFormatters';
+import {
+  formatCompensation,
+  formatDateTime,
+  formatEnumLabel,
+  formatOfficialEligibleBranches,
+} from './driveFormatters';
 
 export function DriveCard({ drive, appliedStatus }) {
+  const eligibleBranches = formatOfficialEligibleBranches(drive.eligibleBranches);
   return (
     <article className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
       <div>
@@ -81,9 +87,9 @@ export function DriveCard({ drive, appliedStatus }) {
           </div>
         </div>
 
-        {(drive.eligibleBranches?.length > 0 || drive.eligibleGraduationYears?.length > 0) && (
+        {(eligibleBranches.length > 0 || drive.eligibleGraduationYears?.length > 0) && (
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {drive.eligibleBranches?.slice(0, 4).map((branch) => (
+            {eligibleBranches.map((branch) => (
               <span
                 key={branch}
                 className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700"

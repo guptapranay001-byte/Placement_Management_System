@@ -1,3 +1,12 @@
+export const SUPPORTED_APPLICATION_STATUSES = Object.freeze([
+  'APPLIED',
+  'UNDER_REVIEW',
+  'SHORTLISTED',
+  'SELECTED',
+  'REJECTED',
+  'WITHDRAWN',
+]);
+
 export const APPLICATION_STATUS_OPTIONS = [
   { value: '', label: 'All Statuses' },
   { value: 'APPLIED', label: 'Applied' },
@@ -22,6 +31,25 @@ export function getWithdrawRestrictionMessage(status) {
       return 'Rejected applications cannot be withdrawn.';
     case 'WITHDRAWN':
       return 'This application has already been withdrawn.';
+    default:
+      return '';
+  }
+}
+
+export function getApplicationNextStep(status) {
+  switch (status) {
+    case 'APPLIED':
+      return 'Submitted and awaiting initial review by the recruiting team.';
+    case 'UNDER_REVIEW':
+      return 'Currently under review. Check back for shortlisting updates.';
+    case 'SHORTLISTED':
+      return 'Shortlisted! Watch your Interviews and Notifications pages for round schedules.';
+    case 'SELECTED':
+      return 'Selected! Visit your Offers page for official offer letter details.';
+    case 'REJECTED':
+      return 'This application was not selected to advance further.';
+    case 'WITHDRAWN':
+      return 'Withdrawn by you. Withdrawn applications cannot be reopened.';
     default:
       return '';
   }

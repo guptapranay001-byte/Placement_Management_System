@@ -42,6 +42,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -153,6 +154,35 @@ class DashboardRepositoryIntegrationTest {
                 new AnalyticsFilter(null, null, null, acmeCancelled.getId(), null, null),
                 PageRequest.of(0, 10)
         ).getContent()).hasSize(1);
+
+        // Branch-scoped student dashboard drive queries exclude empty-branch, unverified, disabled, and cross-branch drives
+        Company disabledVerified = createCompany("dis@gamma.com", "Gamma Disabled", CompanyVerificationStatus.VERIFIED);
+        disabledVerified.getUser().setEnabled(false);
+        userRepository.saveAndFlush(disabledVerified.getUser());
+        Company unverifiedCo = createCompany("unv@delta.com", "Delta Pending", CompanyVerificationStatus.PENDING);
+
+        PlacementDrive cseOnly = createDrive(acme, "CSE Core", DriveStatus.OPEN, now.minusDays(1), now.plusDays(4));
+        cseOnly.getEligibleBranches().add("CSE");
+        driveRepository.saveAndFlush(cseOnly);
+
+        PlacementDrive csaiOnly = createDrive(beta, "CSAI Core", DriveStatus.OPEN, now.minusDays(1), now.plusDays(4));
+        csaiOnly.getEligibleBranches().add("CSAI");
+        driveRepository.saveAndFlush(csaiOnly);
+
+        PlacementDrive disabledCse = createDrive(disabledVerified, "Disabled CSE", DriveStatus.OPEN, now.minusDays(1), now.plusDays(4));
+        disabledCse.getEligibleBranches().add("CSE");
+        driveRepository.saveAndFlush(disabledCse);
+
+        PlacementDrive unverifiedCse = createDrive(unverifiedCo, "Unverified CSE", DriveStatus.OPEN, now.minusDays(1), now.plusDays(4));
+        unverifiedCse.getEligibleBranches().add("CSE");
+        driveRepository.saveAndFlush(unverifiedCse);
+
+        assertThat(dashboardQueryRepository.countCurrentlyOpenDrivesForBranch("CSE", now)).isEqualTo(1L);
+        assertThat(dashboardQueryRepository.countCurrentlyOpenDrivesForBranch("CSAI", now)).isEqualTo(1L);
+        assertThat(dashboardQueryRepository.countCurrentlyOpenDrivesForBranch("IT", now)).isZero();
+        assertThat(dashboardQueryRepository.findCandidateOpenDrivesForEligibility(s2, "CSE", now))
+                .extracting(PlacementDrive::getJobTitle)
+                .containsExactly("CSE Core");
     }
 
     private Student createStudent(

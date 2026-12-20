@@ -7,14 +7,18 @@ import {
   ChevronRight,
   AlertTriangle,
   Compass,
+  Lock,
 } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
 import { placementService } from '../../services/placementService';
 import { applicationService } from '../../services/applicationService';
 import { parseApiError } from '../../utils/apiError';
+import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import { DriveCard } from '../../features/placement/DriveCard';
 import {
   EMPLOYMENT_TYPE_OPTIONS,
   WORK_MODE_OPTIONS,
+  buildStudentOpenDriveListParams,
 } from '../../features/placement/driveFormatters';
 
 const PAGE_SIZE = 8;
@@ -22,13 +26,13 @@ const PAGE_SIZE = 8;
 const INITIAL_FILTERS = {
   search: '',
   location: '',
-  branch: '',
   workMode: '',
   employmentType: '',
   graduationYear: '',
 };
 
 export default function PlacementDrives() {
+  const { branch } = useAuth();
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState(INITIAL_FILTERS);
   const [page, setPage] = useState(0);
@@ -49,19 +53,11 @@ export default function PlacementDrives() {
     setLoading(true);
     setError('');
 
-    const effectiveSearch = appliedFilters.search.trim() || appliedFilters.location.trim();
-    const params = {
+    const params = buildStudentOpenDriveListParams({
       page,
       size: PAGE_SIZE,
-    };
-    if (effectiveSearch) params.search = effectiveSearch;
-    if (appliedFilters.branch.trim()) params.branch = appliedFilters.branch.trim();
-    if (appliedFilters.workMode) params.workMode = appliedFilters.workMode;
-    if (appliedFilters.employmentType) params.employmentType = appliedFilters.employmentType;
-    if (appliedFilters.graduationYear.trim()) {
-      const yr = Number.parseInt(appliedFilters.graduationYear.trim(), 10);
-      if (!Number.isNaN(yr)) params.graduationYear = yr;
-    }
+      filters: appliedFilters,
+    });
 
     const [drivesRes, appsRes] = await Promise.allSettled([
       placementService.getOpenDrives(params),
@@ -127,11 +123,20 @@ export default function PlacementDrives() {
       <header className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Compass className="h-5 w-5 text-blue-700" />
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">
                 Open Placement Drives
               </h1>
+              {branch && (
+                <span
+                  data-testid="student-branch-badge"
+                  className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800"
+                >
+                  <Lock className="h-3 w-3" />
+                  Branch: {getBranchLabel(branch)}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-600">
               Browse currently active hiring drives, filter opportunities, check eligibility, and apply.
@@ -175,14 +180,16 @@ export default function PlacementDrives() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600">Eligible Branch</label>
-              <input
-                type="text"
-                placeholder="e.g. CSE, IT"
-                value={filters.branch}
-                onChange={(e) => setFilters((prev) => ({ ...prev, branch: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
+              <label className="block text-xs font-medium text-slate-600">
+                Assigned Branch
+              </label>
+              <div
+                aria-readonly="true"
+                className="mt-1 flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700"
+              >
+                <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span>{branch || 'Assigned Branch'}</span>
+              </div>
             </div>
 
             <div>

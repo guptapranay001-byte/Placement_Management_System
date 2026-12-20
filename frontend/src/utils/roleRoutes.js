@@ -59,6 +59,14 @@ export function canDeleteStudentsRole(role) {
   return isSuperAdminRole(role);
 }
 
+export function canViewDrivesRole(role) {
+  return isAdminRole(role);
+}
+
+export function canManageDrivesRole(role) {
+  return isSuperAdminRole(role);
+}
+
 export const ADMIN_SIDEBAR_NAV_BY_ROLE = Object.freeze({
   SUPER_ADMIN: Object.freeze([
     { label: 'Dashboard', to: '/admin/dashboard' },
@@ -77,6 +85,7 @@ export const ADMIN_SIDEBAR_NAV_BY_ROLE = Object.freeze({
   BRANCH_ADMIN: Object.freeze([
     { label: 'Dashboard', to: '/admin/dashboard' },
     { label: 'Manage Students', to: '/admin/students' },
+    { label: 'Manage Drives', to: '/admin/drives' },
     { label: 'Notifications', to: '/admin/notifications' },
   ]),
 });

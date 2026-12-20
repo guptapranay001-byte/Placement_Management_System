@@ -81,12 +81,12 @@ export function AppRoutes() {
             <Route index element={<Navigate to="/admin/dashboard" replace />} />
             <Route path="dashboard" element={<AdminDashboard />} />
             <Route path="students" element={<ManageStudents />} />
+            <Route path="drives" element={<ManageDrives />} />
             <Route path="notifications" element={<NotificationCenter />} />
 
             <Route element={<ProtectedRoute allowedRoles={[SUPER_ADMIN_ROLE]} loginPath="/admin/login" />}>
               <Route path="branch-admins" element={<ManageBranchAdmins />} />
               <Route path="companies" element={<ManageCompanies />} />
-              <Route path="drives" element={<ManageDrives />} />
               <Route path="applications" element={<AdminApplications />} />
               <Route path="interviews" element={<AdminInterviews />} />
               <Route path="offers" element={<AdminOffers />} />

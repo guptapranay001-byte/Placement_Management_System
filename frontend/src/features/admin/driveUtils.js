@@ -2,6 +2,16 @@ import {
   fromDateTimeLocalInput,
   toDateTimeLocalInput,
 } from '../company/recruitmentUtils.js';
+import {
+  FOUNDATION_BRANCH_CODES,
+  FOUNDATION_BRANCH_OPTIONS,
+} from './branchAdminUtils.js';
+import { formatOfficialEligibleBranches } from '../placement/driveFormatters.js';
+
+export const DRIVE_BRANCH_OPTIONS = FOUNDATION_BRANCH_OPTIONS;
+export const DRIVE_BRANCH_CODES = FOUNDATION_BRANCH_CODES;
+
+const DRIVE_BRANCH_CODE_SET = new Set(DRIVE_BRANCH_CODES);
 
 export const DRIVE_STATUS_OPTIONS = [
   { value: '', label: 'All Statuses' },
@@ -21,6 +31,79 @@ export function isDriveEditable(status) {
   return status !== 'COMPLETED' && status !== 'CANCELLED';
 }
 
+export function buildAdminDriveListParams({
+  page = 0,
+  size = 10,
+  sort = 'updatedAt,desc',
+  filters = {},
+  isBranchAdmin = false,
+} = {}) {
+  const params = { page, size, sort };
+
+  if (filters.search?.trim()) params.search = filters.search.trim();
+  if (!isBranchAdmin && filters.companyId) {
+    params.companyId = Number(filters.companyId);
+  }
+  if (filters.status) params.status = filters.status;
+  if (filters.workMode) params.workMode = filters.workMode;
+  if (filters.employmentType) params.employmentType = filters.employmentType;
+
+  // Never trust or send a client-supplied branch filter for BRANCH_ADMIN; backend derives scope from principal.
+  if (!isBranchAdmin && filters.branch?.trim()) {
+    params.branch = filters.branch.trim();
+  }
+
+  if (filters.graduationYear !== undefined && String(filters.graduationYear).trim()) {
+    const yr = Number.parseInt(String(filters.graduationYear).trim(), 10);
+    if (!Number.isNaN(yr)) params.graduationYear = yr;
+  }
+  if (filters.minCtcLpa !== undefined && String(filters.minCtcLpa).trim()) {
+    const ctc = Number(String(filters.minCtcLpa).trim());
+    if (!Number.isNaN(ctc)) params.minCtcLpa = ctc;
+  }
+
+  return params;
+}
+
+export function resolveAdminDriveError(error, fallbackMessage = 'Unable to load placement drives') {
+  const status = error?.response?.status ?? null;
+  const rawMessage = error?.response?.data?.message || error?.response?.data?.error || '';
+  if (status === 403) {
+    return rawMessage || 'Access denied: this placement drive is outside your assigned department branch.';
+  }
+  return rawMessage || error?.message || fallbackMessage;
+}
+
+/**
+ * Normalizes an array of branch codes to unique canonical JECRC Foundation branch codes
+ * in official order, rejecting unknown/legacy codes such as AI and keeping CSE separate from CSAI.
+ */
+export function normalizeEligibleBranches(branches) {
+  return formatOfficialEligibleBranches(branches);
+}
+
+export function toggleEligibleBranch(selectedBranches, branchCode) {
+  const normalizedSelected = new Set(normalizeEligibleBranches(selectedBranches));
+  const normalizedCode = typeof branchCode === 'string' ? branchCode.trim().toUpperCase() : '';
+  if (!DRIVE_BRANCH_CODE_SET.has(normalizedCode)) {
+    return DRIVE_BRANCH_CODES.filter((code) => normalizedSelected.has(code));
+  }
+  if (normalizedSelected.has(normalizedCode)) {
+    normalizedSelected.delete(normalizedCode);
+  } else {
+    normalizedSelected.add(normalizedCode);
+  }
+  return DRIVE_BRANCH_CODES.filter((code) => normalizedSelected.has(code));
+}
+
+export function selectAllEligibleBranches() {
+  return [...DRIVE_BRANCH_CODES];
+}
+
+export function clearEligibleBranches() {
+  return [];
+}
+
 export function createEmptyDriveForm() {
   return {
     companyId: '',
@@ -34,7 +117,7 @@ export function createEmptyDriveForm() {
     salaryDetails: '',
     minCgpa: '6.0',
     maxActiveBacklogs: '0',
-    eligibleBranchesText: 'CSE, IT, ECE',
+    eligibleBranches: [],
     eligibleGraduationYearsText: String(new Date().getFullYear()),
     requiredSkillsText: '',
     vacancies: '1',
@@ -65,9 +148,7 @@ export function mapDriveResponseToForm(drive) {
       drive?.maxActiveBacklogs === undefined || drive?.maxActiveBacklogs === null
         ? '0'
         : String(drive.maxActiveBacklogs),
-    eligibleBranchesText: Array.isArray(drive?.eligibleBranches)
-      ? drive.eligibleBranches.join(', ')
-      : '',
+    eligibleBranches: normalizeEligibleBranches(drive?.eligibleBranches),
     eligibleGraduationYearsText: Array.isArray(drive?.eligibleGraduationYears)
       ? drive.eligibleGraduationYears.join(', ')
       : '',
@@ -117,7 +198,7 @@ export function buildDrivePayload(form) {
       : null,
     minCgpa: Number(form.minCgpa),
     maxActiveBacklogs: Number.parseInt(form.maxActiveBacklogs, 10),
-    eligibleBranches: parseCommaStrings(form.eligibleBranchesText),
+    eligibleBranches: normalizeEligibleBranches(form.eligibleBranches),
     eligibleGraduationYears: parseCommaYears(form.eligibleGraduationYearsText),
     requiredSkills: parseCommaStrings(form.requiredSkillsText),
     vacancies: Number.parseInt(form.vacancies, 10),
@@ -198,7 +279,7 @@ export function validateDriveForm(form, isEdit = false) {
     errors.maxActiveBacklogs = 'Max active backlogs must be between 0 and 50';
   }
 
-  if (parseCommaStrings(form.eligibleBranchesText).length === 0) {
+  if (normalizeEligibleBranches(form.eligibleBranches).length === 0) {
     errors.eligibleBranches = 'At least one eligible branch is required';
   }
 

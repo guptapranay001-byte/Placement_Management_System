@@ -15,10 +15,14 @@ import {
   Users,
   AlertTriangle,
   CheckCircle2,
+  Lock,
 } from 'lucide-react';
 import { placementService } from '../../services/placementService';
 import { companyService } from '../../services/companyService';
+import { useAuth } from '../../hooks/useAuth';
 import { parseApiError } from '../../utils/apiError';
+import { canManageDrivesRole } from '../../utils/roleRoutes';
+import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import {
   EMPLOYMENT_TYPE_OPTIONS,
   WORK_MODE_OPTIONS,
@@ -30,7 +34,9 @@ import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import {
   DRIVE_STATUS_OPTIONS,
+  buildAdminDriveListParams,
   isDriveEditable,
+  resolveAdminDriveError,
 } from '../../features/admin/driveUtils';
 import { DriveFormModal } from '../../features/admin/DriveFormModal';
 import { AdminDriveDetailsModal } from '../../features/admin/AdminDriveDetailsModal';
@@ -49,6 +55,9 @@ const INITIAL_FILTERS = {
 };
 
 export default function ManageDrives() {
+  const { role, isBranchAdmin, branch } = useAuth();
+  const canManageDrives = canManageDrivesRole(role);
+
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState(INITIAL_FILTERS);
   const [page, setPage] = useState(0);
@@ -92,6 +101,11 @@ export default function ManageDrives() {
   const [actionError, setActionError] = useState('');
 
   const loadCompaniesForDropdown = useCallback(async () => {
+    if (!canManageDrives) {
+      setAllCompanies([]);
+      setVerifiedCompanies([]);
+      return;
+    }
     try {
       const response = await companyService.listCompanies({ page: 0, size: 200 });
       const list = response?.content || [];
@@ -101,31 +115,19 @@ export default function ManageDrives() {
       setAllCompanies([]);
       setVerifiedCompanies([]);
     }
-  }, []);
+  }, [canManageDrives]);
 
   const loadDrives = useCallback(async () => {
     setLoading(true);
     setError('');
 
-    const params = {
+    const params = buildAdminDriveListParams({
       page,
       size: PAGE_SIZE,
       sort: 'updatedAt,desc',
-    };
-    if (appliedFilters.search.trim()) params.search = appliedFilters.search.trim();
-    if (appliedFilters.companyId) params.companyId = Number(appliedFilters.companyId);
-    if (appliedFilters.status) params.status = appliedFilters.status;
-    if (appliedFilters.workMode) params.workMode = appliedFilters.workMode;
-    if (appliedFilters.employmentType) params.employmentType = appliedFilters.employmentType;
-    if (appliedFilters.branch.trim()) params.branch = appliedFilters.branch.trim();
-    if (appliedFilters.graduationYear.trim()) {
-      const yr = Number.parseInt(appliedFilters.graduationYear.trim(), 10);
-      if (!Number.isNaN(yr)) params.graduationYear = yr;
-    }
-    if (appliedFilters.minCtcLpa.trim()) {
-      const ctc = Number(appliedFilters.minCtcLpa.trim());
-      if (!Number.isNaN(ctc)) params.minCtcLpa = ctc;
-    }
+      filters: appliedFilters,
+      isBranchAdmin,
+    });
 
     try {
       const response = await placementService.getDrives(params);
@@ -140,13 +142,12 @@ export default function ManageDrives() {
         }
       );
     } catch (err) {
-      const parsed = parseApiError(err, 'Unable to load placement drives');
-      setError(parsed.message);
+      setError(resolveAdminDriveError(err, 'Unable to load placement drives'));
       setPagedDrives((prev) => ({ ...prev, content: [] }));
     } finally {
       setLoading(false);
     }
-  }, [appliedFilters, page]);
+  }, [appliedFilters, isBranchAdmin, page]);
 
   useEffect(() => {
     loadCompaniesForDropdown();
@@ -163,8 +164,7 @@ export default function ManageDrives() {
       const details = await placementService.getDriveById(driveId);
       setDetailData(details);
     } catch (err) {
-      const parsed = parseApiError(err, 'Unable to load placement drive details');
-      setDetailError(parsed.message);
+      setDetailError(resolveAdminDriveError(err, 'Unable to load placement drive details'));
       setDetailData(null);
     } finally {
       setDetailLoading(false);
@@ -179,6 +179,7 @@ export default function ManageDrives() {
   };
 
   const handleOpenCreateModal = () => {
+    if (!canManageDrives) return;
     setFormMode('create');
     setEditingDrive(null);
     setFormApiError('');
@@ -187,6 +188,7 @@ export default function ManageDrives() {
   };
 
   const handleOpenEditModal = async (driveOrId) => {
+    if (!canManageDrives) return;
     setFormMode('edit');
     setFormApiError('');
     setFormFieldErrors({});
@@ -213,6 +215,7 @@ export default function ManageDrives() {
   };
 
   const handleSubmitForm = async (payload, driveId) => {
+    if (!canManageDrives) return;
     setSubmittingForm(true);
     setFormApiError('');
     setFormFieldErrors({});
@@ -246,6 +249,7 @@ export default function ManageDrives() {
   };
 
   const handleUpdateStatus = async (driveId, status) => {
+    if (!canManageDrives) return;
     setBusyAction('status');
     setStatusError('');
     setActionSuccess('');
@@ -264,7 +268,7 @@ export default function ManageDrives() {
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || !canManageDrives) return;
     setBusyAction('delete');
     setActionError('');
     setActionSuccess('');
@@ -307,7 +311,7 @@ export default function ManageDrives() {
       <header className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Briefcase className="h-5 w-5 text-blue-700" />
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">
                 Manage Placement Drives
@@ -317,20 +321,30 @@ export default function ManageDrives() {
                   {pagedDrives.totalElements || 0} drives
                 </span>
               )}
+              {isBranchAdmin && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                  <Lock className="h-3 w-3" />
+                  Branch Scope: {branch ? getBranchLabel(branch) : 'Assigned Branch'}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Create drives for verified companies, configure eligibility cutoffs, control drive lifecycles, and inspect applicants or attendance.
+              {canManageDrives
+                ? 'Create drives for verified companies, configure eligibility cutoffs, control drive lifecycles, and inspect applicants or attendance.'
+                : `View placement drives open to your department branch${branch ? ` (${branch})` : ''}.`}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenCreateModal}
-            className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
-          >
-            <Plus className="h-4 w-4" />
-            Create Placement Drive
-          </button>
+          {canManageDrives && (
+            <button
+              type="button"
+              onClick={handleOpenCreateModal}
+              className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+            >
+              <Plus className="h-4 w-4" />
+              Create Placement Drive
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleApplyFilters} className="mt-5 border-t border-slate-100 pt-5">
@@ -349,21 +363,23 @@ export default function ManageDrives() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Company</label>
-              <select
-                value={filters.companyId}
-                onChange={(e) => setFilters((prev) => ({ ...prev, companyId: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="">All Companies</option>
-                {allCompanies.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.companyName}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!isBranchAdmin && canManageDrives && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Company</label>
+                <select
+                  value={filters.companyId}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, companyId: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">All Companies</option>
+                  {allCompanies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.companyName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-600">Status</label>
@@ -414,16 +430,28 @@ export default function ManageDrives() {
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Eligible Branch</label>
-              <input
-                type="text"
-                placeholder="e.g. CSE"
-                value={filters.branch}
-                onChange={(e) => setFilters((prev) => ({ ...prev, branch: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            </div>
+            {isBranchAdmin ? (
+              <div>
+                <label className="block text-xs font-medium text-slate-600">
+                  Assigned Branch Scope
+                </label>
+                <div className="mt-1 flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <span>{branch || 'Assigned Branch'} (Read-Only)</span>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Eligible Branch</label>
+                <input
+                  type="text"
+                  placeholder="e.g. CSE"
+                  value={filters.branch}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, branch: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-600">Batch Year</label>
@@ -535,7 +563,9 @@ export default function ManageDrives() {
             No Placement Drives Found
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Create a placement drive for a verified company or adjust your active filters.
+            {canManageDrives
+              ? 'Create a placement drive for a verified company or adjust your active filters.'
+              : 'No placement drives matched your department scope or active filters.'}
           </p>
         </div>
       ) : (
@@ -584,40 +614,44 @@ export default function ManageDrives() {
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       <Eye className="h-3.5 w-3.5" />
-                      Manage
+                      {canManageDrives ? 'Manage' : 'View Details'}
                     </button>
-                    <Link
-                      to={`/admin/applications?driveId=${drive.id}`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Users className="h-3.5 w-3.5" />
-                      Applicants
-                    </Link>
-                    <Link
-                      to={`/admin/attendance?driveId=${drive.id}`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-                    >
-                      <ClipboardCheck className="h-3.5 w-3.5" />
-                      Attendance
-                    </Link>
-                    {isDriveEditable(drive.status) && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditModal(drive.id)}
-                        title="Edit Drive"
-                        className="rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
+                    {canManageDrives && (
+                      <>
+                        <Link
+                          to={`/admin/applications?driveId=${drive.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Users className="h-3.5 w-3.5" />
+                          Applicants
+                        </Link>
+                        <Link
+                          to={`/admin/attendance?driveId=${drive.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
+                          Attendance
+                        </Link>
+                        {isDriveEditable(drive.status) && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditModal(drive.id)}
+                            title="Edit Drive"
+                            className="rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(drive)}
+                          title="Delete Drive"
+                          className="rounded-lg border border-red-200 bg-white p-2 text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(drive)}
-                      title="Delete Drive"
-                      className="rounded-lg border border-red-200 bg-white p-2 text-red-700 hover:bg-red-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
                   </div>
                 </div>
               </article>
@@ -656,27 +690,30 @@ export default function ManageDrives() {
         </>
       )}
 
-      <DriveFormModal
-        open={formOpen}
-        mode={formMode}
-        initialDrive={editingDrive}
-        verifiedCompanies={verifiedCompanies}
-        loadingInitial={loadingEdit}
-        submitting={submittingForm}
-        apiError={formApiError}
-        apiFieldErrors={formFieldErrors}
-        onClose={() => {
-          setFormOpen(false);
-          setEditingDrive(null);
-        }}
-        onSubmit={handleSubmitForm}
-      />
+      {canManageDrives && (
+        <DriveFormModal
+          open={formOpen}
+          mode={formMode}
+          initialDrive={editingDrive}
+          verifiedCompanies={verifiedCompanies}
+          loadingInitial={loadingEdit}
+          submitting={submittingForm}
+          apiError={formApiError}
+          apiFieldErrors={formFieldErrors}
+          onClose={() => {
+            setFormOpen(false);
+            setEditingDrive(null);
+          }}
+          onSubmit={handleSubmitForm}
+        />
+      )}
 
       <AdminDriveDetailsModal
         open={detailOpen}
         loading={detailLoading}
         error={detailError}
         drive={detailData}
+        canManage={canManageDrives}
         busyAction={busyAction}
         statusError={statusError}
         onClose={() => {
@@ -691,22 +728,24 @@ export default function ManageDrives() {
         onRequestDelete={(d) => setDeleteTarget(d)}
       />
 
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        title="Delete Placement Drive"
-        description={
-          deleteTarget
-            ? `Permanently delete placement drive "${deleteTarget.jobTitle}" for ${deleteTarget.companyName}? This action cannot be undone.`
-            : ''
-        }
-        confirmLabel="Yes, Delete Drive"
-        variant="danger"
-        confirmLoading={busyAction === 'delete'}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => {
-          if (busyAction !== 'delete') setDeleteTarget(null);
-        }}
-      />
+      {canManageDrives && (
+        <ConfirmDialog
+          open={Boolean(deleteTarget)}
+          title="Delete Placement Drive"
+          description={
+            deleteTarget
+              ? `Permanently delete placement drive "${deleteTarget.jobTitle}" for ${deleteTarget.companyName}? This action cannot be undone.`
+              : ''
+          }
+          confirmLabel="Yes, Delete Drive"
+          variant="danger"
+          confirmLoading={busyAction === 'delete'}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => {
+            if (busyAction !== 'delete') setDeleteTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }

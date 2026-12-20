@@ -68,6 +68,39 @@ class PlacementDriveRepositoryIntegrationTest {
         assertThat(adminFiltered.getTotalElements()).isEqualTo(3);
     }
 
+    @Test
+    void closeExpiredOpenDrives_transitionsOnlyExpiredOpenDrivesAndIsIdempotent() {
+        Company verified = saveCompany("closure@acme.com", "Closure Corp", CompanyVerificationStatus.VERIFIED);
+        LocalDateTime now = LocalDateTime.now();
+
+        PlacementDrive expiredOpen = driveRepository.saveAndFlush(buildDrive(
+                verified, "Expired Open", DriveStatus.OPEN, now.minusDays(5), now.minusMinutes(10), Set.of("IT"), Set.of(2027)
+        ));
+        PlacementDrive futureOpen = driveRepository.saveAndFlush(buildDrive(
+                verified, "Future Open", DriveStatus.OPEN, now.minusDays(1), now.plusDays(3), Set.of("IT"), Set.of(2027)
+        ));
+        PlacementDrive expiredDraft = driveRepository.saveAndFlush(buildDrive(
+                verified, "Expired Draft", DriveStatus.DRAFT, now.minusDays(5), now.minusMinutes(10), Set.of("IT"), Set.of(2027)
+        ));
+        PlacementDrive expiredCompleted = driveRepository.saveAndFlush(buildDrive(
+                verified, "Expired Completed", DriveStatus.COMPLETED, now.minusDays(5), now.minusMinutes(10), Set.of("IT"), Set.of(2027)
+        ));
+        PlacementDrive expiredCancelled = driveRepository.saveAndFlush(buildDrive(
+                verified, "Expired Cancelled", DriveStatus.CANCELLED, now.minusDays(5), now.minusMinutes(10), Set.of("IT"), Set.of(2027)
+        ));
+
+        int closedFirstRun = driveRepository.closeExpiredOpenDrives(now);
+        assertThat(closedFirstRun).isEqualTo(1);
+        assertThat(driveRepository.findById(expiredOpen.getId()).orElseThrow().getStatus()).isEqualTo(DriveStatus.CLOSED);
+        assertThat(driveRepository.findById(futureOpen.getId()).orElseThrow().getStatus()).isEqualTo(DriveStatus.OPEN);
+        assertThat(driveRepository.findById(expiredDraft.getId()).orElseThrow().getStatus()).isEqualTo(DriveStatus.DRAFT);
+        assertThat(driveRepository.findById(expiredCompleted.getId()).orElseThrow().getStatus()).isEqualTo(DriveStatus.COMPLETED);
+        assertThat(driveRepository.findById(expiredCancelled.getId()).orElseThrow().getStatus()).isEqualTo(DriveStatus.CANCELLED);
+
+        int closedSecondRun = driveRepository.closeExpiredOpenDrives(now.plusMinutes(1));
+        assertThat(closedSecondRun).isZero();
+    }
+
     private Company saveCompany(String email, String name, CompanyVerificationStatus status) {
         User user = new User();
         user.setFullName(name + " HR");

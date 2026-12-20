@@ -1,5 +1,7 @@
 package com.placement.placement.service;
 
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.common.exception.BadRequestException;
 import com.placement.company.entity.Company;
 import com.placement.placement.dto.PlacementDriveRequest;
 import com.placement.placement.dto.PlacementDriveResponse;
@@ -28,7 +30,7 @@ public class PlacementDriveMapper {
         drive.setSalaryDetails(blankToNull(request.getSalaryDetails()));
         drive.setMinCgpa(request.getMinCgpa());
         drive.setMaxActiveBacklogs(request.getMaxActiveBacklogs());
-        drive.setEligibleBranches(normalizeDistinctStrings(request.getEligibleBranches()));
+        drive.setEligibleBranches(normalizeAndValidateEligibleBranches(request.getEligibleBranches()));
         drive.setEligibleGraduationYears(new LinkedHashSet<>(request.getEligibleGraduationYears()));
         drive.setRequiredSkills(normalizeDistinctStrings(request.getRequiredSkills()));
         drive.setVacancies(request.getVacancies());
@@ -94,6 +96,22 @@ public class PlacementDriveMapper {
                 .status(drive.getStatus())
                 .updatedAt(drive.getUpdatedAt())
                 .build();
+    }
+
+    private Set<String> normalizeAndValidateEligibleBranches(List<String> branches) {
+        Set<String> normalized = new LinkedHashSet<>();
+        if (branches == null || branches.isEmpty()) {
+            throw new BadRequestException("At least one official JECRC Foundation branch is required");
+        }
+        for (String rawBranch : branches) {
+            DepartmentBranch parsed = DepartmentBranch.fromCode(rawBranch)
+                    .orElseThrow(() -> new BadRequestException(
+                            "Unsupported branch code '" + (rawBranch == null ? "" : rawBranch.trim())
+                                    + "'. Allowed JECRC Foundation branches: CSE, IT, CSAI, ME, CE, EE, AIDS, ECE"
+                    ));
+            normalized.add(parsed.getCode());
+        }
+        return normalized;
     }
 
     private Set<String> normalizeDistinctStrings(List<String> values) {

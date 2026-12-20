@@ -16,13 +16,16 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { applicationService } from '../../services/applicationService';
-import { parseApiError } from '../../utils/apiError';
-import { formatDateTime } from '../../features/placement/driveFormatters';
+import {
+  formatDateTime,
+  sanitizeStudentActionError,
+} from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import {
   APPLICATION_STATUS_OPTIONS,
   canWithdrawApplication,
+  getApplicationNextStep,
   getWithdrawRestrictionMessage,
 } from '../../features/application/applicationUtils';
 import { ApplicationDetailsModal } from '../../features/application/ApplicationDetailsModal';
@@ -87,11 +90,10 @@ export default function MyApplications() {
         }
       );
     } catch (err) {
-      const parsed = parseApiError(err, 'Unable to load your applications');
-      if (parsed.status === 404) {
+      if (err?.response?.status === 404) {
         setProfileMissing(true);
       } else {
-        setError(parsed.message);
+        setError(sanitizeStudentActionError(err, 'Unable to load your applications'));
       }
       setPagedApps((prev) => ({ ...prev, content: [] }));
     } finally {
@@ -110,8 +112,7 @@ export default function MyApplications() {
       const details = await applicationService.getMyApplicationById(applicationId);
       setDetailData(details);
     } catch (err) {
-      const parsed = parseApiError(err, 'Unable to load application details');
-      setDetailError(parsed.message);
+      setDetailError(sanitizeStudentActionError(err, 'Unable to load application details'));
       setDetailData(null);
     } finally {
       setDetailLoading(false);
@@ -152,8 +153,7 @@ export default function MyApplications() {
       }
       await loadApplications();
     } catch (err) {
-      const parsed = parseApiError(err, 'Unable to withdraw application');
-      setActionError(parsed.message);
+      setActionError(sanitizeStudentActionError(err, 'Unable to withdraw application'));
       setWithdrawTarget(null);
     } finally {
       setWithdrawing(false);
@@ -359,6 +359,7 @@ export default function MyApplications() {
             {applications.map((app) => {
               const withdrawable = canWithdrawApplication(app.status);
               const restrictionMsg = getWithdrawRestrictionMessage(app.status);
+              const nextStep = getApplicationNextStep(app.status);
 
               return (
                 <article
@@ -396,6 +397,10 @@ export default function MyApplications() {
                         </span>
                       </div>
 
+                      {nextStep && (
+                        <p className="text-xs text-slate-500">{nextStep}</p>
+                      )}
+
                       {app.rejectionReason && (
                         <p className="rounded-lg border border-red-100 bg-red-50 px-3 py-1.5 text-xs text-red-800">
                           <strong className="font-semibold">Decision note:</strong>{' '}
@@ -405,6 +410,14 @@ export default function MyApplications() {
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {app.driveId && (
+                        <Link
+                          to={`/student/drives/${app.driveId}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                        >
+                          View Drive
+                        </Link>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleOpenDetails(app.id)}

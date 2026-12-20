@@ -16,6 +16,7 @@ import { StatusBadge } from '../../components/common/StatusBadge';
 import { formatDateTime, formatEnumLabel } from '../placement/driveFormatters';
 import {
   canWithdrawApplication,
+  getApplicationNextStep,
   getWithdrawRestrictionMessage,
 } from './applicationUtils';
 
@@ -116,6 +117,13 @@ export function ApplicationDetailsModal({
             </div>
           ) : application ? (
             <div className="space-y-5">
+              {getApplicationNextStep(application.status) && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-blue-950">
+                  <p className="font-semibold text-blue-900">Next Step</p>
+                  <p className="mt-1">{getApplicationNextStep(application.status)}</p>
+                </div>
+              )}
+
               {application.rejectionReason && (
                 <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
                   <p className="font-semibold text-red-900">Rejection Reason</p>

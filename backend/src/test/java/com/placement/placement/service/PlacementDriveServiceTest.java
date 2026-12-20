@@ -1,5 +1,8 @@
 package com.placement.placement.service;
 
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
+import com.placement.auth.entity.UserRole;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
@@ -9,6 +12,9 @@ import com.placement.company.repository.CompanyRepository;
 import com.placement.placement.dto.*;
 import com.placement.placement.entity.*;
 import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -19,6 +25,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -40,22 +51,39 @@ class PlacementDriveServiceTest {
     private CompanyRepository companyRepository;
     @Mock
     private StudentRepository studentRepository;
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
 
+    private BranchAccessService branchAccessService;
     private PlacementDriveMapper driveMapper;
     private DriveEligibilityCalculator eligibilityCalculator;
     private PlacementDriveService driveService;
     private Company verifiedCompany;
+    private AdminScope superScope;
+    private AdminScope cseBranchScope;
+    private AdminScope csaiBranchScope;
 
     @BeforeEach
     void setUp() {
+        branchAccessService = new BranchAccessService(adminScopeResolver);
         driveMapper = new PlacementDriveMapper();
         eligibilityCalculator = new DriveEligibilityCalculator();
         driveService = new PlacementDriveService(
-                driveRepository, companyRepository, studentRepository, driveMapper, eligibilityCalculator
+                driveRepository, companyRepository, studentRepository, driveMapper, eligibilityCalculator, branchAccessService
         );
+        superScope = new AdminScope(1L, UserRole.SUPER_ADMIN, null);
+        cseBranchScope = new AdminScope(2L, UserRole.BRANCH_ADMIN, DepartmentBranch.CSE);
+        csaiBranchScope = new AdminScope(3L, UserRole.BRANCH_ADMIN, DepartmentBranch.CSAI);
+
+        User companyUser = new User();
+        companyUser.setId(20L);
+        companyUser.setEmail("hr@acme.com");
+        companyUser.setRole(UserRole.COMPANY);
+        companyUser.setEnabled(true);
 
         verifiedCompany = new Company();
         verifiedCompany.setId(5L);
+        verifiedCompany.setUser(companyUser);
         verifiedCompany.setCompanyName("Acme Systems");
         verifiedCompany.setIndustry("Software");
         verifiedCompany.setVerificationStatus(CompanyVerificationStatus.VERIFIED);
@@ -153,7 +181,18 @@ class PlacementDriveServiceTest {
     }
 
     @Test
-    void checkEligibility_rejectsDraftDriveAndEvaluatesOpenDrive() {
+    void checkEligibility_rejectsDraftAndCrossBranchDrivesAndEvaluatesOpenDrive() {
+        Student student = new Student();
+        student.setId(22L);
+        student.setVerificationStatus(VerificationStatus.VERIFIED);
+        student.setPlacementStatus(PlacementStatus.UNPLACED);
+        student.setCgpa(new BigDecimal("8.90"));
+        student.setActiveBacklogs(0);
+        student.setBranch("CSE");
+        student.setGraduationYear(2027);
+        student.setSkills(Set.of("Java", "MySQL"));
+        when(studentRepository.findDetailedByUserId(77L)).thenReturn(Optional.of(student));
+
         PlacementDrive drive = new PlacementDrive();
         drive.setId(10L);
         drive.setCompany(verifiedCompany);
@@ -173,20 +212,80 @@ class PlacementDriveServiceTest {
                 .isInstanceOf(ForbiddenOperationException.class);
 
         drive.setStatus(DriveStatus.OPEN);
-        Student student = new Student();
-        student.setId(22L);
-        student.setVerificationStatus(VerificationStatus.VERIFIED);
-        student.setPlacementStatus(PlacementStatus.UNPLACED);
-        student.setCgpa(new BigDecimal("8.90"));
-        student.setActiveBacklogs(0);
-        student.setBranch("CSE");
-        student.setGraduationYear(2027);
-        student.setSkills(Set.of("Java", "MySQL"));
+        drive.setEligibleBranches(Set.of("CSAI"));
+        assertThatThrownBy(() -> driveService.checkEligibility(77L, 10L))
+                .isInstanceOf(ForbiddenOperationException.class);
 
-        when(studentRepository.findDetailedByUserId(77L)).thenReturn(Optional.of(student));
-
+        drive.setEligibleBranches(Set.of("CSE"));
         DriveEligibilityResponse eligibility = driveService.checkEligibility(77L, 10L);
         assertThat(eligibility.isEligible()).isTrue();
+    }
+
+    @Test
+    void getOpenDriveByIdForStudent_enforcesOpenWindowVerifiedEnabledCompanyAndAuthoritativeBranch() {
+        User itUser = new User();
+        itUser.setId(10L);
+        itUser.setEmail("student.it27@jecrc.ac.in");
+        itUser.setRole(UserRole.STUDENT);
+        itUser.setBranch(DepartmentBranch.IT);
+        Student itStudent = new Student();
+        itStudent.setId(20L);
+        itStudent.setUser(itUser);
+        itStudent.setBranch("IT");
+        when(studentRepository.findDetailedByUserId(10L)).thenReturn(Optional.of(itStudent));
+
+        PlacementDrive openItDrive = new PlacementDrive();
+        openItDrive.setId(90L);
+        openItDrive.setCompany(verifiedCompany);
+        openItDrive.setJobTitle("Platform Engineer");
+        openItDrive.setEligibleBranches(Set.of("IT", "CSE"));
+        openItDrive.setEligibleGraduationYears(Set.of(2027));
+        openItDrive.setRequiredSkills(Set.of("Java"));
+        openItDrive.setStatus(DriveStatus.OPEN);
+        openItDrive.setApplicationOpeningDate(LocalDateTime.now().minusHours(2));
+        openItDrive.setApplicationClosingDate(LocalDateTime.now().plusDays(3));
+        when(driveRepository.findDetailedById(90L)).thenReturn(Optional.of(openItDrive));
+
+        PlacementDriveResponse response = driveService.getOpenDriveByIdForStudent(10L, 90L);
+        assertThat(response.getId()).isEqualTo(90L);
+        assertThat(response.getJobTitle()).isEqualTo("Platform Engineer");
+
+        // Cross-branch drive denied with 403
+        openItDrive.setEligibleBranches(Set.of("CSE"));
+        assertThatThrownBy(() -> driveService.getOpenDriveByIdForStudent(10L, 90L))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        // Disabled company denied with 403
+        openItDrive.setEligibleBranches(Set.of("IT"));
+        verifiedCompany.getUser().setEnabled(false);
+        assertThatThrownBy(() -> driveService.getOpenDriveByIdForStudent(10L, 90L))
+                .isInstanceOf(ForbiddenOperationException.class);
+        verifiedCompany.getUser().setEnabled(true);
+
+        // Expired / closed / draft drive denied with 403
+        openItDrive.setStatus(DriveStatus.CLOSED);
+        assertThatThrownBy(() -> driveService.getOpenDriveByIdForStudent(10L, 90L))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        // Missing drive -> 404, missing profile -> 404
+        when(driveRepository.findDetailedById(404L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> driveService.getOpenDriveByIdForStudent(10L, 404L))
+                .isInstanceOf(ResourceNotFoundException.class);
+        when(studentRepository.findDetailedByUserId(99L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> driveService.getOpenDriveByIdForStudent(99L, 90L))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void closureScheduler_callsServiceAndHandlesExceptionSafely() {
+        when(driveRepository.closeExpiredOpenDrives(any(LocalDateTime.class))).thenReturn(2);
+        assertThat(driveService.closeExpiredOpenDrives()).isEqualTo(2);
+
+        PlacementDriveService failingService = mock(PlacementDriveService.class);
+        when(failingService.closeExpiredOpenDrives()).thenThrow(new RuntimeException("DB timeout"));
+        PlacementDriveClosureScheduler scheduler = new PlacementDriveClosureScheduler(failingService);
+        scheduler.closeExpiredDrives(); // must catch exception without crashing
+        verify(failingService).closeExpiredOpenDrives();
     }
 
     @Test
@@ -195,6 +294,219 @@ class PlacementDriveServiceTest {
 
         assertThatThrownBy(() -> driveService.deleteDrive(404L))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void createDrive_acceptsAllEightOfficialBranchesAndKeepsCseCsaiIndependent() {
+        PlacementDriveRequest request = buildValidDriveRequest();
+        request.setEligibleBranches(List.of("cse", "IT", "csai", "ME", "CE", "EE", "aids", "ECE", "CSE"));
+        when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
+        when(driveRepository.save(any(PlacementDrive.class))).thenAnswer(inv -> {
+            PlacementDrive d = inv.getArgument(0);
+            d.setId(102L);
+            return d;
+        });
+
+        PlacementDriveResponse response = driveService.createDrive(request);
+        assertThat(response.getEligibleBranches())
+                .containsExactly("CSE", "IT", "CSAI", "ME", "CE", "EE", "AIDS", "ECE");
+        assertThat(response.getEligibleBranches()).contains("CSE", "CSAI");
+    }
+
+    @Test
+    void createDrive_rejectsAiAndUnsupportedBranchCodes() {
+        when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
+
+        PlacementDriveRequest aiRequest = buildValidDriveRequest();
+        aiRequest.setEligibleBranches(List.of("AI"));
+        assertThatThrownBy(() -> driveService.createDrive(aiRequest))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Unsupported branch code 'AI'");
+
+        PlacementDriveRequest invalidRequest = buildValidDriveRequest();
+        invalidRequest.setEligibleBranches(List.of("CSE", "BIOTECH"));
+        assertThatThrownBy(() -> driveService.createDrive(invalidRequest))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Unsupported branch code 'BIOTECH'");
+    }
+
+    @Test
+    void createAndOpenDrive_rejectsDisabledVerifiedCompanyAccount() {
+        verifiedCompany.getUser().setEnabled(false);
+        when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
+
+        assertThatThrownBy(() -> driveService.createDrive(buildValidDriveRequest()))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Disabled company accounts");
+
+        PlacementDrive draftDrive = new PlacementDrive();
+        draftDrive.setId(55L);
+        draftDrive.setCompany(verifiedCompany);
+        draftDrive.setStatus(DriveStatus.DRAFT);
+        draftDrive.setApplicationOpeningDate(LocalDateTime.now().minusHours(1));
+        draftDrive.setApplicationClosingDate(LocalDateTime.now().plusDays(5));
+        when(driveRepository.findDetailedById(55L)).thenReturn(Optional.of(draftDrive));
+
+        DriveStatusUpdateRequest openReq = new DriveStatusUpdateRequest();
+        openReq.setStatus(DriveStatus.OPEN);
+
+        assertThatThrownBy(() -> driveService.updateDriveStatus(55L, openReq))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Disabled company accounts");
+    }
+
+    @Test
+    void listDrivesAndOpenDrives_validateAllPermittedMultipleAndDisallowedSorts() {
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        User itStudentUser = new User();
+        itStudentUser.setId(10L);
+        itStudentUser.setEmail("student.it27@jecrc.ac.in");
+        itStudentUser.setRole(UserRole.STUDENT);
+        itStudentUser.setBranch(DepartmentBranch.IT);
+        Student itStudent = new Student();
+        itStudent.setId(20L);
+        itStudent.setUser(itStudentUser);
+        itStudent.setBranch("IT");
+        when(studentRepository.findDetailedByUserId(10L)).thenReturn(Optional.of(itStudent));
+        when(driveRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        // Every permitted admin sort field succeeds
+        for (String prop : PlacementDriveService.ALLOWED_ADMIN_SORT_PROPERTIES) {
+            Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Order.desc(prop)));
+            assertThat(driveService.listDrivesForAdmin(1L, null, null, null, null, null, null, null, null, pageable)
+                    .getContent()).isEmpty();
+        }
+
+        // Every permitted open sort field succeeds
+        for (String prop : PlacementDriveService.ALLOWED_OPEN_SORT_PROPERTIES) {
+            Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Order.asc(prop)));
+            assertThat(driveService.listOpenDrivesForStudent(10L, null, null, null, null, null, pageable)
+                    .getContent()).isEmpty();
+        }
+
+        // Multiple sort parameters succeed
+        Pageable multiSort = PageRequest.of(
+                1, 20, Sort.by(Sort.Order.desc("ctcLpa"), Sort.Order.asc("applicationClosingDate"))
+        );
+        driveService.listDrivesForAdmin(1L, 5L, DriveStatus.OPEN, null, null, "CSE", 2027, null, "engineer", multiSort);
+        driveService.listOpenDrivesForStudent(10L, WorkMode.HYBRID, EmploymentType.FULL_TIME, "IT", 2027, "cloud", multiSort);
+
+        // Invalid & sensitive nested sort properties are rejected with 400
+        for (String badProp : List.of("[\"string\"]", "company.user.password", "company.user.email", "unknownField")) {
+            Pageable badPageable = PageRequest.of(0, 10, Sort.by(badProp));
+            assertThatThrownBy(() -> driveService.listDrivesForAdmin(1L, null, null, null, null, null, null, null, null, badPageable))
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("Unsupported sort field");
+            assertThatThrownBy(() -> driveService.listOpenDrivesForStudent(10L, null, null, null, null, null, badPageable))
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("Unsupported sort field");
+        }
+    }
+
+    @Test
+    void listOpenDrivesForStudent_enforcesAuthoritativeBranchAndFailsClosed() {
+        User itUser = new User();
+        itUser.setId(10L);
+        itUser.setEmail("aarav.it27@jecrc.ac.in");
+        itUser.setRole(UserRole.STUDENT);
+        itUser.setBranch(DepartmentBranch.IT);
+        Student itStudent = new Student();
+        itStudent.setId(20L);
+        itStudent.setUser(itUser);
+        itStudent.setBranch("CSE"); // stale profile value must be overridden by User.branch=IT
+        when(studentRepository.findDetailedByUserId(10L)).thenReturn(Optional.of(itStudent));
+
+        Pageable pageable = PageRequest.of(0, 10);
+        when(driveRepository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        // Same-branch and omitted branch succeed
+        assertThat(driveService.listOpenDrivesForStudent(10L, null, null, null, null, null, pageable)
+                .getContent()).isEmpty();
+        assertThat(driveService.listOpenDrivesForStudent(10L, null, null, "it", null, null, pageable)
+                .getContent()).isEmpty();
+
+        // Cross-branch or invalid requested branch fails closed with 403 before querying
+        assertThatThrownBy(() -> driveService.listOpenDrivesForStudent(10L, null, null, "CSE", null, null, pageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> driveService.listOpenDrivesForStudent(10L, null, null, "CSAI", null, null, pageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> driveService.listOpenDrivesForStudent(10L, null, null, "AI", null, null, pageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        // Missing student profile fails closed with 404
+        when(studentRepository.findDetailedByUserId(99L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> driveService.listOpenDrivesForStudent(99L, null, null, null, null, null, pageable))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        // Student with missing or invalid branch fails closed with 403
+        User noBranchUser = new User();
+        noBranchUser.setId(88L);
+        noBranchUser.setEmail("legacy@college.edu");
+        noBranchUser.setRole(UserRole.STUDENT);
+        noBranchUser.setBranch(null);
+        Student noBranchStudent = new Student();
+        noBranchStudent.setId(30L);
+        noBranchStudent.setUser(noBranchUser);
+        noBranchStudent.setBranch("AI");
+        when(studentRepository.findDetailedByUserId(88L)).thenReturn(Optional.of(noBranchStudent));
+
+        assertThatThrownBy(() -> driveService.listOpenDrivesForStudent(88L, null, null, null, null, null, pageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void listAndGetDrivesForBranchAdmin_enforcesAssignedBranchAndRejectsCrossBranchAndEmpty() {
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(adminScopeResolver.resolveForUser(2L)).thenReturn(cseBranchScope);
+        when(adminScopeResolver.resolveForUser(3L)).thenReturn(csaiBranchScope);
+
+        Pageable pageable = PageRequest.of(0, 10);
+        when(driveRepository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        // Cross-branch list filter rejected with 403
+        assertThatThrownBy(() -> driveService.listDrivesForAdmin(2L, null, null, null, null, "CSAI", null, null, null, pageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> driveService.listDrivesForAdmin(3L, null, null, null, null, "CSE", null, null, null, pageable))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        // Same-branch or blank list filter succeeds
+        assertThat(driveService.listDrivesForAdmin(2L, null, null, null, null, null, null, null, null, pageable)
+                .getContent()).isEmpty();
+        assertThat(driveService.listDrivesForAdmin(2L, null, null, null, null, "cse", null, null, null, pageable)
+                .getContent()).isEmpty();
+
+        PlacementDrive cseDrive = new PlacementDrive();
+        cseDrive.setId(81L);
+        cseDrive.setCompany(verifiedCompany);
+        cseDrive.setJobTitle("Core CSE Role");
+        cseDrive.setEligibleBranches(Set.of("CSE"));
+        cseDrive.setStatus(DriveStatus.OPEN);
+        cseDrive.setApplicationOpeningDate(LocalDateTime.now().minusHours(1));
+        cseDrive.setApplicationClosingDate(LocalDateTime.now().plusDays(5));
+
+        PlacementDrive emptyBranchDrive = new PlacementDrive();
+        emptyBranchDrive.setId(82L);
+        emptyBranchDrive.setCompany(verifiedCompany);
+        emptyBranchDrive.setJobTitle("Legacy Empty Drive");
+        emptyBranchDrive.setEligibleBranches(Set.of());
+        emptyBranchDrive.setStatus(DriveStatus.DRAFT);
+
+        when(driveRepository.findDetailedById(81L)).thenReturn(Optional.of(cseDrive));
+        when(driveRepository.findDetailedById(82L)).thenReturn(Optional.of(emptyBranchDrive));
+
+        // SUPER_ADMIN and CSE BRANCH_ADMIN can read CSE drive; CSAI BRANCH_ADMIN cannot (independent branch)
+        assertThat(driveService.getDriveById(1L, 81L).getJobTitle()).isEqualTo("Core CSE Role");
+        assertThat(driveService.getDriveById(2L, 81L).getJobTitle()).isEqualTo("Core CSE Role");
+        assertThatThrownBy(() -> driveService.getDriveById(3L, 81L))
+                .isInstanceOf(ForbiddenOperationException.class);
+
+        // BRANCH_ADMIN cannot access drive with empty eligibleBranches, while SUPER_ADMIN can
+        assertThat(driveService.getDriveById(1L, 82L).getJobTitle()).isEqualTo("Legacy Empty Drive");
+        assertThatThrownBy(() -> driveService.getDriveById(2L, 82L))
+                .isInstanceOf(ForbiddenOperationException.class);
     }
 
     private PlacementDriveRequest buildValidDriveRequest() {
