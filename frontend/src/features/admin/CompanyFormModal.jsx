@@ -1,5 +1,17 @@
-import { useEffect, useState } from 'react';
-import { Building2, AlertTriangle, Loader2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Building2,
+  AlertTriangle,
+  Loader2,
+  Search,
+  UserCheck,
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
+  X,
+} from 'lucide-react';
+import { companyService } from '../../services/companyService';
+import { parseApiError } from '../../utils/apiError';
 import { CompanyDetailsSection } from '../company/CompanyDetailsSection';
 import { RecruiterDetailsSection } from '../company/RecruiterDetailsSection';
 import {
@@ -8,7 +20,7 @@ import {
   mapCompanyProfileToForm,
   validateCompanyProfileForm,
 } from '../company/companyFormUtils';
-import { validateAdminUserId } from './adminUtils';
+import { buildUnprofiledCompanyParams, validateAdminUserId } from './adminUtils';
 
 export function CompanyFormModal({
   open,
@@ -28,6 +40,15 @@ export function CompanyFormModal({
   const [clientErrors, setClientErrors] = useState({});
   const [formError, setFormError] = useState('');
 
+  // Unprofiled COMPANY user selector state (create mode only)
+  const [unprofiledSearch, setUnprofiledSearch] = useState('');
+  const [unprofiledPage, setUnprofiledPage] = useState(0);
+  const [unprofiledUsers, setUnprofiledUsers] = useState([]);
+  const [unprofiledMeta, setUnprofiledMeta] = useState({ totalPages: 0, last: true, totalElements: 0 });
+  const [unprofiledLoading, setUnprofiledLoading] = useState(false);
+  const [unprofiledError, setUnprofiledError] = useState('');
+  const [selectedUnprofiledUser, setSelectedUnprofiledUser] = useState(null);
+
   useEffect(() => {
     if (!open) return;
     if (isEdit && initialCompany) {
@@ -37,9 +58,50 @@ export function CompanyFormModal({
       setUserId('');
       setForm(createEmptyCompanyForm());
     }
+    setUnprofiledSearch('');
+    setUnprofiledPage(0);
+    setUnprofiledUsers([]);
+    setUnprofiledMeta({ totalPages: 0, last: true, totalElements: 0 });
+    setUnprofiledError('');
+    setSelectedUnprofiledUser(null);
     setClientErrors({});
     setFormError('');
   }, [open, isEdit, initialCompany]);
+
+  const fetchUnprofiledUsers = useCallback(async () => {
+    if (!open || isEdit) return;
+    setUnprofiledLoading(true);
+    setUnprofiledError('');
+    try {
+      const params = buildUnprofiledCompanyParams({
+        page: unprofiledPage,
+        size: 10,
+        sort: 'createdAt,desc',
+        search: unprofiledSearch,
+      });
+      const response = await companyService.listUnprofiledUsers(params);
+      setUnprofiledUsers(response?.content || []);
+      setUnprofiledMeta({
+        totalPages: response?.totalPages || 0,
+        last: response?.last ?? true,
+        totalElements: response?.totalElements || 0,
+      });
+    } catch (err) {
+      const parsed = parseApiError(err, 'Unable to load unprofiled company accounts');
+      setUnprofiledError(parsed.message);
+      setUnprofiledUsers([]);
+    } finally {
+      setUnprofiledLoading(false);
+    }
+  }, [open, isEdit, unprofiledPage, unprofiledSearch]);
+
+  useEffect(() => {
+    if (!open || isEdit) return undefined;
+    const timer = setTimeout(() => {
+      fetchUnprofiledUsers();
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [open, isEdit, fetchUnprofiledUsers]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -85,8 +147,16 @@ export function CompanyFormModal({
     clearErrorKey(field);
   };
 
+  const handleSelectUnprofiledUser = (candidate) => {
+    if (!candidate) return;
+    setSelectedUnprofiledUser(candidate);
+    setUserId(String(candidate.userId));
+    clearErrorKey('userId');
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setFormError('');
 
     const errors = validateCompanyProfileForm(form, { includeRecruiter: true });
@@ -164,27 +234,160 @@ export function CompanyFormModal({
               )}
 
               {!isEdit && (
-                <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <label className="block text-sm font-medium text-slate-700">
-                    Registered Company User ID <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    placeholder="Enter existing COMPANY account user ID (e.g. 3)"
-                    value={userId}
-                    onChange={(e) => {
-                      setUserId(e.target.value);
-                      clearErrorKey('userId');
-                    }}
-                    className="mt-1 w-full max-w-sm rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                  <p className="mt-1 text-xs text-slate-500">
-                    The backend links company records to an existing registered user account with COMPANY role.
-                  </p>
-                  {mergedErrors.userId && (
-                    <p className="mt-1 text-xs text-red-600">{mergedErrors.userId}</p>
+                <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Select Registered Company Account <span className="text-red-500">*</span>
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Search registered COMPANY accounts without an existing profile, or enter a user ID manually.
+                    </p>
+                  </div>
+
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      aria-label="Search unprofiled company accounts"
+                      placeholder="Search by recruiter/company name or email..."
+                      value={unprofiledSearch}
+                      onChange={(e) => {
+                        setUnprofiledSearch(e.target.value);
+                        setUnprofiledPage(0);
+                      }}
+                      className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+
+                  {unprofiledLoading ? (
+                    <div className="animate-pulse space-y-2">
+                      <div className="h-10 rounded-lg bg-slate-100" />
+                      <div className="h-10 rounded-lg bg-slate-100" />
+                    </div>
+                  ) : unprofiledError ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
+                      <span>{unprofiledError}</span>
+                      <button
+                        type="button"
+                        onClick={fetchUnprofiledUsers}
+                        className="inline-flex items-center gap-1 rounded bg-red-700 px-2.5 py-1 font-semibold text-white hover:bg-red-800"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Retry
+                      </button>
+                    </div>
+                  ) : unprofiledUsers.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-xs text-slate-500">
+                      No unprofiled COMPANY accounts found for the current search.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                        {unprofiledUsers.map((candidate) => {
+                          const isSelected = String(candidate.userId) === String(userId).trim();
+                          return (
+                            <button
+                              key={candidate.userId}
+                              type="button"
+                              onClick={() => handleSelectUnprofiledUser(candidate)}
+                              className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-xs transition ${
+                                isSelected
+                                  ? 'bg-blue-50 text-blue-900'
+                                  : 'bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold text-slate-900">
+                                  {candidate.fullName}
+                                </p>
+                                <p className="truncate text-[11px] text-slate-500">
+                                  {candidate.email}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span
+                                  className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                                    candidate.enabled
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-rose-50 text-rose-700'
+                                  }`}
+                                >
+                                  {candidate.enabled ? 'Active' : 'Disabled'}
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-500">
+                                  #{candidate.userId}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {unprofiledMeta.totalPages > 1 && (
+                        <div className="flex items-center justify-between text-xs text-slate-600">
+                          <span>
+                            Page {unprofiledPage + 1} of {unprofiledMeta.totalPages} ({unprofiledMeta.totalElements} accounts)
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={unprofiledPage === 0}
+                              onClick={() => setUnprofiledPage((p) => Math.max(0, p - 1))}
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              <ChevronLeft className="h-3 w-3" />
+                              Prev
+                            </button>
+                            <button
+                              type="button"
+                              disabled={unprofiledMeta.last}
+                              onClick={() => setUnprofiledPage((p) => p + 1)}
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              Next
+                              <ChevronRight className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
+
+                  {selectedUnprofiledUser && (
+                    <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                      <UserCheck className="h-4 w-4 shrink-0 text-emerald-700" />
+                      <span>
+                        Selected: <strong>{selectedUnprofiledUser.fullName}</strong> (
+                        {selectedUnprofiledUser.email}) · User ID #{selectedUnprofiledUser.userId}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="border-t border-slate-100 pt-3">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Registered Company User ID (auto-filled or manual) <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      placeholder="Enter existing COMPANY account user ID (e.g. 3)"
+                      value={userId}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setUserId(nextVal);
+                        if (
+                          selectedUnprofiledUser &&
+                          String(selectedUnprofiledUser.userId) !== String(nextVal).trim()
+                        ) {
+                          setSelectedUnprofiledUser(null);
+                        }
+                        clearErrorKey('userId');
+                      }}
+                      className="mt-1 w-full max-w-sm rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                    {mergedErrors.userId && (
+                      <p className="mt-1 text-xs text-red-600">{mergedErrors.userId}</p>
+                    )}
+                  </div>
                 </section>
               )}
 

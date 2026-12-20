@@ -13,6 +13,7 @@ public class CompanySummaryResponse {
 
     private final Long id;
     private final Long userId;
+    private final boolean accountEnabled;
     private final String companyName;
     private final String industry;
     private final String location;

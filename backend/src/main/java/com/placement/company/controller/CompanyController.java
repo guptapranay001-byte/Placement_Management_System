@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -95,12 +96,25 @@ public class CompanyController {
             @RequestParam(required = false) CompanySize companySize,
             @RequestParam(required = false) CompanyVerificationStatus verificationStatus,
             @RequestParam(required = false) String search,
+            @ParameterObject
             @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
         PagedResponse<CompanySummaryResponse> companies = companyService.listCompanies(
                 industry, location, companySize, verificationStatus, search, pageable
         );
         return ResponseEntity.ok(ApiResponse.ok("Companies fetched successfully", companies));
+    }
+
+    @GetMapping("/unprofiled-users")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: list registered COMPANY users who do not yet have a company profile")
+    public ResponseEntity<ApiResponse<PagedResponse<UnprofiledCompanyUserResponse>>> listUnprofiledCompanyUsers(
+            @RequestParam(required = false) String search,
+            @ParameterObject
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        PagedResponse<UnprofiledCompanyUserResponse> users = companyService.listUnprofiledCompanyUsers(search, pageable);
+        return ResponseEntity.ok(ApiResponse.ok("Unprofiled company users fetched successfully", users));
     }
 
     @GetMapping("/{companyId}")
@@ -134,6 +148,17 @@ public class CompanyController {
                 companyId, adminPrincipal.getId(), request
         );
         return ResponseEntity.ok(ApiResponse.ok("Company verification status updated", updated));
+    }
+
+    @PatchMapping("/{companyId}/account-status")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Admin: enable or disable the associated COMPANY user account")
+    public ResponseEntity<ApiResponse<CompanyProfileResponse>> updateCompanyAccountStatus(
+            @PathVariable Long companyId,
+            @Valid @RequestBody CompanyAccountStatusRequest request
+    ) {
+        CompanyProfileResponse updated = companyService.updateCompanyAccountStatus(companyId, request);
+        return ResponseEntity.ok(ApiResponse.ok("Company account status updated", updated));
     }
 
     @DeleteMapping("/{companyId}")

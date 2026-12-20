@@ -190,6 +190,65 @@ class CompanyControllerWebMvcTest {
                 .andExpect(jsonPath("$.success").value(true));
     }
 
+    @Test
+    void unprofiledUsersAndAccountStatus_allowSuperAdminAndBlockBranchAdminAndCompany() throws Exception {
+        mockBearerAuth(1L, "super@college.edu", UserRole.SUPER_ADMIN, "super-token");
+        mockBearerAuth(2L, "it.admin@college.edu", UserRole.BRANCH_ADMIN, "branch-token");
+        mockBearerAuth(20L, "hr@acme.com", UserRole.COMPANY, "company-token");
+
+        mockMvc.perform(get("/api/v1/companies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/companies/unprofiled-users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/companies/unprofiled-users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
+                .andExpect(status().isForbidden());
+
+        when(companyService.listUnprofiledCompanyUsers(eq("acme"), any()))
+                .thenReturn(PagedResponse.from(new PageImpl<>(List.of(
+                        UnprofiledCompanyUserResponse.builder()
+                                .userId(30L)
+                                .fullName("Acme Recruiter")
+                                .email("recruiter@acme.com")
+                                .enabled(true)
+                                .build()
+                ))));
+
+        mockMvc.perform(get("/api/v1/companies/unprofiled-users")
+                        .param("search", "acme")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer super-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].userId").value(30))
+                .andExpect(jsonPath("$.data.content[0].password").doesNotExist());
+
+        CompanyAccountStatusRequest statusReq = new CompanyAccountStatusRequest();
+        statusReq.setEnabled(false);
+
+        mockMvc.perform(patch("/api/v1/companies/1/account-status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(statusReq)))
+                .andExpect(status().isForbidden());
+
+        when(companyService.updateCompanyAccountStatus(eq(1L), any(CompanyAccountStatusRequest.class)))
+                .thenReturn(CompanyProfileResponse.builder()
+                        .id(1L)
+                        .userId(20L)
+                        .accountEnabled(false)
+                        .build());
+
+        mockMvc.perform(patch("/api/v1/companies/1/account-status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer super-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(statusReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountEnabled").value(false));
+    }
+
     private void mockBearerAuth(Long userId, String email, UserRole role, String token) {
         User user = new User();
         user.setId(userId);

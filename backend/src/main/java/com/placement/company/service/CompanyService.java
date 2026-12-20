@@ -2,6 +2,7 @@ package com.placement.company.service;
 
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.auth.service.RefreshTokenService;
 import com.placement.auth.service.UserAccountLookupService;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
@@ -16,14 +17,18 @@ import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.repository.CompanyRepository;
 import com.placement.company.repository.CompanySpecifications;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Business logic for company profile creation, recruiter details, filtering, and admin verification.
@@ -32,13 +37,41 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class CompanyService {
 
+    private static final Set<String> ALLOWED_COMPANY_SORT_PROPERTIES = Set.of(
+            "id",
+            "companyName",
+            "industry",
+            "location",
+            "companySize",
+            "verificationStatus",
+            "createdAt",
+            "updatedAt",
+            "user.fullName",
+            "user.email"
+    );
+
+    private static final String ALLOWED_COMPANY_SORT_LIST =
+            "id, companyName, industry, location, companySize, verificationStatus, createdAt, updatedAt, user.fullName, user.email";
+
+    private static final Set<String> ALLOWED_UNPROFILED_USER_SORT_PROPERTIES = Set.of(
+            "id",
+            "fullName",
+            "email",
+            "enabled",
+            "createdAt"
+    );
+
+    private static final String ALLOWED_UNPROFILED_USER_SORT_LIST =
+            "id, fullName, email, enabled, createdAt";
+
     private final CompanyRepository companyRepository;
     private final UserAccountLookupService userAccountLookupService;
+    private final RefreshTokenService refreshTokenService;
     private final CompanyMapper companyMapper;
 
     @Transactional
     public CompanyProfileResponse createOwnProfile(Long userId, CompanyProfileRequest request) {
-        User user = userAccountLookupService.getRequiredUser(userId);
+        User user = userAccountLookupService.getRequiredUserForUpdate(userId);
         if (user.getRole() != UserRole.COMPANY) {
             throw new ForbiddenOperationException("Only users with COMPANY role can create a company profile");
         }
@@ -47,7 +80,7 @@ public class CompanyService {
 
     @Transactional
     public CompanyProfileResponse createCompanyByAdmin(AdminCreateCompanyRequest request) {
-        User user = userAccountLookupService.getRequiredUser(request.getUserId());
+        User user = userAccountLookupService.getRequiredUserForUpdate(request.getUserId());
         if (user.getRole() != UserRole.COMPANY) {
             throw new BadRequestException("Company profile can only be linked to a user with COMPANY role");
         }
@@ -99,11 +132,27 @@ public class CompanyService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable, ALLOWED_COMPANY_SORT_PROPERTIES, ALLOWED_COMPANY_SORT_LIST);
         Specification<Company> spec = CompanySpecifications.filterBy(
                 industry, location, companySize, verificationStatus, search
         );
         Page<CompanySummaryResponse> page = companyRepository.findAll(spec, pageable)
                 .map(companyMapper::toSummaryResponse);
+        return PagedResponse.from(page);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<UnprofiledCompanyUserResponse> listUnprofiledCompanyUsers(
+            String search,
+            Pageable pageable
+    ) {
+        validateSort(pageable, ALLOWED_UNPROFILED_USER_SORT_PROPERTIES, ALLOWED_UNPROFILED_USER_SORT_LIST);
+        String searchPattern = (search == null || search.isBlank())
+                ? null
+                : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+        Page<UnprofiledCompanyUserResponse> page = companyRepository
+                .findUnprofiledCompanyUsers(searchPattern, pageable)
+                .map(UnprofiledCompanyUserResponse::from);
         return PagedResponse.from(page);
     }
 
@@ -156,6 +205,21 @@ public class CompanyService {
     }
 
     @Transactional
+    public CompanyProfileResponse updateCompanyAccountStatus(
+            Long companyId,
+            CompanyAccountStatusRequest request
+    ) {
+        Company company = findDetailedCompanyById(companyId);
+        User user = userAccountLookupService.getRequiredUserForUpdate(company.getUser().getId());
+        boolean targetEnabled = Boolean.TRUE.equals(request.getEnabled());
+        user.setEnabled(targetEnabled);
+        if (!targetEnabled) {
+            refreshTokenService.revokeAllUserTokens(user.getId());
+        }
+        return companyMapper.toProfileResponse(company);
+    }
+
+    @Transactional
     public void deleteCompany(Long companyId) {
         Company company = companyRepository.findById(companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Company profile not found with id: " + companyId));
@@ -177,8 +241,32 @@ public class CompanyService {
         company.setVerificationStatus(CompanyVerificationStatus.PENDING);
         companyMapper.applyProfileRequest(company, request);
 
-        Company saved = companyRepository.save(company);
-        return companyMapper.toProfileResponse(saved);
+        try {
+            Company saved = companyRepository.saveAndFlush(company);
+            return companyMapper.toProfileResponse(saved);
+        } catch (DataIntegrityViolationException ex) {
+            if (companyRepository.existsByUserId(user.getId())) {
+                throw new DuplicateResourceException("Company profile already exists for this user");
+            }
+            if (companyRepository.existsByCompanyNameIgnoreCase(normalizedName)) {
+                throw new DuplicateResourceException("A company profile with this name already exists");
+            }
+            throw new DuplicateResourceException("Company profile conflicts with an existing record");
+        }
+    }
+
+    private void validateSort(Pageable pageable, Set<String> allowedProperties, String allowedList) {
+        if (pageable == null || pageable.getSort().isUnsorted()) {
+            return;
+        }
+        for (Sort.Order order : pageable.getSort()) {
+            String property = order.getProperty();
+            if (!allowedProperties.contains(property)) {
+                throw new BadRequestException(
+                        "Unsupported sort field '" + property + "'. Allowed fields: " + allowedList
+                );
+            }
+        }
     }
 
     private Company findDetailedCompanyByUserId(Long userId) {

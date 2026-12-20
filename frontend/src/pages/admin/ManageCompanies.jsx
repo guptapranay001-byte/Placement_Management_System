@@ -10,6 +10,7 @@ import {
   Eye,
   Edit3,
   Trash2,
+  Power,
   AlertTriangle,
   CheckCircle2,
 } from 'lucide-react';
@@ -69,8 +70,9 @@ export default function ManageCompanies() {
   const [formApiError, setFormApiError] = useState('');
   const [formFieldErrors, setFormFieldErrors] = useState({});
 
-  // Delete confirmation
+  // Delete & Account Status confirmation
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [accountStatusTarget, setAccountStatusTarget] = useState(null);
 
   const [actionSuccess, setActionSuccess] = useState('');
   const [actionError, setActionError] = useState('');
@@ -221,6 +223,35 @@ export default function ManageCompanies() {
     } catch (err) {
       const parsed = parseApiError(err, 'Unable to update company verification');
       setVerificationError(parsed.message);
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleUpdateAccountStatus = async (companyId, enabled) => {
+    setBusyAction('accountStatus');
+    setActionError('');
+    setActionSuccess('');
+    setVerificationError('');
+
+    try {
+      const updated = await companyService.updateCompanyAccountStatus(companyId, enabled);
+      if (detailOpen && selectedCompanyId === companyId) {
+        setDetailData(updated);
+      }
+      setActionSuccess(
+        `${updated.companyName} account ${updated.accountEnabled ? 'activated' : 'deactivated'}.`
+      );
+      setAccountStatusTarget(null);
+      await loadCompanies();
+    } catch (err) {
+      const parsed = parseApiError(err, 'Unable to update company account status');
+      if (detailOpen && selectedCompanyId === companyId) {
+        setVerificationError(parsed.message);
+      } else {
+        setActionError(parsed.message);
+      }
+      setAccountStatusTarget(null);
     } finally {
       setBusyAction('');
     }
@@ -486,7 +517,18 @@ export default function ManageCompanies() {
                         <p className="text-slate-500">{co.recruiterEmail || 'N/A'}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <StatusBadge status={co.verificationStatus} />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge status={co.verificationStatus} />
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                              co.accountEnabled !== false
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {co.accountEnabled !== false ? 'Active' : 'Disabled'}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1.5">
@@ -498,6 +540,27 @@ export default function ManageCompanies() {
                           >
                             <Eye className="h-3.5 w-3.5" />
                             Review
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAccountStatusTarget({
+                                company: co,
+                                nextEnabled: co.accountEnabled === false,
+                              })
+                            }
+                            title={
+                              co.accountEnabled !== false
+                                ? 'Deactivate Account'
+                                : 'Activate Account'
+                            }
+                            className={`rounded-lg border bg-white p-1.5 ${
+                              co.accountEnabled !== false
+                                ? 'border-amber-200 text-amber-700 hover:bg-amber-50'
+                                : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                            }`}
+                          >
+                            <Power className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
@@ -572,6 +635,7 @@ export default function ManageCompanies() {
         onRetry={() => selectedCompanyId && fetchCompanyDetails(selectedCompanyId)}
         onEditCompany={(co) => handleOpenEditModal(co)}
         onUpdateVerification={handleUpdateVerification}
+        onUpdateAccountStatus={handleUpdateAccountStatus}
         onRequestDelete={(co) => setDeleteTarget(co)}
       />
 
@@ -604,6 +668,35 @@ export default function ManageCompanies() {
         onConfirm={handleConfirmDelete}
         onCancel={() => {
           if (busyAction !== 'delete') setDeleteTarget(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(accountStatusTarget)}
+        title={
+          accountStatusTarget?.nextEnabled
+            ? 'Activate Company Account'
+            : 'Deactivate Company Account'
+        }
+        description={
+          accountStatusTarget
+            ? accountStatusTarget.nextEnabled
+              ? `Re-enable login access for ${accountStatusTarget.company.companyName}?`
+              : `Disable login access for ${accountStatusTarget.company.companyName} and revoke active refresh tokens? Existing company and drive records will be preserved.`
+            : ''
+        }
+        confirmLabel={accountStatusTarget?.nextEnabled ? 'Activate' : 'Deactivate'}
+        variant={accountStatusTarget?.nextEnabled ? 'primary' : 'danger'}
+        confirmLoading={busyAction === 'accountStatus'}
+        onConfirm={() =>
+          accountStatusTarget &&
+          handleUpdateAccountStatus(
+            accountStatusTarget.company.id,
+            accountStatusTarget.nextEnabled
+          )
+        }
+        onCancel={() => {
+          if (busyAction !== 'accountStatus') setAccountStatusTarget(null);
         }}
       />
     </div>

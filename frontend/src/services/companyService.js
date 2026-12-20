@@ -16,6 +16,9 @@ export const companyService = {
   createCompanyByAdmin: (payload) =>
     api.post('/companies', payload).then((res) => res.data.data),
 
+  listUnprofiledUsers: (params) =>
+    api.get('/companies/unprofiled-users', { params }).then((res) => res.data.data),
+
   listCompanies: (params) =>
     api.get('/companies', { params }).then((res) => res.data.data),
 
@@ -27,6 +30,9 @@ export const companyService = {
 
   updateCompanyVerification: (companyId, payload) =>
     api.patch(`/companies/${companyId}/verification`, payload).then((res) => res.data.data),
+
+  updateCompanyAccountStatus: (companyId, enabled) =>
+    api.patch(`/companies/${companyId}/account-status`, { enabled }).then((res) => res.data.data),
 
   deleteCompanyByAdmin: (companyId) =>
     api.delete(`/companies/${companyId}`).then((res) => res.data),

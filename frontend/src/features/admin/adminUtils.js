@@ -143,3 +143,16 @@ export function buildUnprofiledStudentParams({
   }
   return params;
 }
+
+export function buildUnprofiledCompanyParams({
+  page = 0,
+  size = 10,
+  sort = 'createdAt,desc',
+  search = '',
+} = {}) {
+  const params = { page, size, sort };
+  if (search?.trim()) {
+    params.search = search.trim();
+  }
+  return params;
+}

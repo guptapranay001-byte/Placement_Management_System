@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Edit3,
   Trash2,
+  Power,
   X,
 } from 'lucide-react';
 import { StatusBadge } from '../../components/common/StatusBadge';
@@ -29,12 +30,14 @@ export function CompanyDetailsModal({
   onRetry,
   onEditCompany,
   onUpdateVerification,
+  onUpdateAccountStatus,
   onRequestDelete,
 }) {
   const [verificationStatus, setVerificationStatus] = useState('VERIFIED');
   const [verificationRemarks, setVerificationRemarks] = useState('');
   const [localError, setLocalError] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [accountConfirmOpen, setAccountConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (company) {
@@ -42,19 +45,20 @@ export function CompanyDetailsModal({
       setVerificationRemarks(company.verificationRemarks || '');
       setLocalError('');
       setConfirmOpen(false);
+      setAccountConfirmOpen(false);
     }
   }, [company]);
 
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !confirmOpen && !busyAction) {
+      if (e.key === 'Escape' && !confirmOpen && !accountConfirmOpen && !busyAction) {
         onClose?.();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, confirmOpen, busyAction, onClose]);
+  }, [open, confirmOpen, accountConfirmOpen, busyAction, onClose]);
 
   if (!open) return null;
 
@@ -112,7 +116,18 @@ export function CompanyDetailsModal({
                 </p>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {company && (
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    company.accountEnabled !== false
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-rose-50 text-rose-700'
+                  }`}
+                >
+                  {company.accountEnabled !== false ? 'Active' : 'Disabled'}
+                </span>
+              )}
               {company?.verificationStatus && (
                 <StatusBadge status={company.verificationStatus} />
               )}
@@ -305,6 +320,19 @@ export function CompanyDetailsModal({
                   <button
                     type="button"
                     disabled={Boolean(busyAction)}
+                    onClick={() => setAccountConfirmOpen(true)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border bg-white px-3.5 py-2 text-xs font-semibold ${
+                      company.accountEnabled !== false
+                        ? 'border-amber-300 text-amber-800 hover:bg-amber-50'
+                        : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    {company.accountEnabled !== false ? 'Deactivate Account' : 'Activate Account'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
                     onClick={() => onRequestDelete?.(company)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
                   >
@@ -335,6 +363,31 @@ export function CompanyDetailsModal({
         onConfirm={handleConfirmVerification}
         onCancel={() => {
           if (busyAction !== 'verification') setConfirmOpen(false);
+        }}
+      />
+
+      <ConfirmDialog
+        open={accountConfirmOpen}
+        title={
+          company?.accountEnabled !== false
+            ? 'Deactivate Company Account'
+            : 'Activate Company Account'
+        }
+        description={
+          company?.accountEnabled !== false
+            ? `Disable login access for ${company?.companyName} (${company?.accountEmail}) and revoke active refresh tokens? Existing company and drive records will be preserved.`
+            : `Re-enable login access for ${company?.companyName} (${company?.accountEmail})?`
+        }
+        confirmLabel={company?.accountEnabled !== false ? 'Deactivate' : 'Activate'}
+        variant={company?.accountEnabled !== false ? 'danger' : 'primary'}
+        confirmLoading={busyAction === 'accountStatus'}
+        onConfirm={async () => {
+          if (!company) return;
+          await onUpdateAccountStatus?.(company.id, company.accountEnabled === false);
+          setAccountConfirmOpen(false);
+        }}
+        onCancel={() => {
+          if (busyAction !== 'accountStatus') setAccountConfirmOpen(false);
         }}
       />
     </>

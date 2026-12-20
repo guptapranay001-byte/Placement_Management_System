@@ -2,11 +2,13 @@ package com.placement.company.service;
 
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.auth.service.RefreshTokenService;
 import com.placement.auth.service.UserAccountLookupService;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
+import com.placement.common.response.PagedResponse;
 import com.placement.company.dto.*;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanySize;
@@ -18,6 +20,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -36,6 +43,9 @@ class CompanyServiceTest {
     @Mock
     private UserAccountLookupService userAccountLookupService;
 
+    @Mock
+    private RefreshTokenService refreshTokenService;
+
     private CompanyMapper companyMapper;
     private CompanyService companyService;
     private User companyUser;
@@ -43,7 +53,9 @@ class CompanyServiceTest {
     @BeforeEach
     void setUp() {
         companyMapper = new CompanyMapper();
-        companyService = new CompanyService(companyRepository, userAccountLookupService, companyMapper);
+        companyService = new CompanyService(
+                companyRepository, userAccountLookupService, refreshTokenService, companyMapper
+        );
 
         companyUser = new User();
         companyUser.setId(21L);
@@ -60,10 +72,10 @@ class CompanyServiceTest {
         request.setContactEmail("  Careers@Acme.com ");
         request.getRecruiterInfo().setEmail("  Meera.Nair@Acme.com ");
 
-        when(userAccountLookupService.getRequiredUser(21L)).thenReturn(companyUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(21L)).thenReturn(companyUser);
         when(companyRepository.existsByUserId(21L)).thenReturn(false);
         when(companyRepository.existsByCompanyNameIgnoreCase("Acme Cloud Labs")).thenReturn(false);
-        when(companyRepository.save(any(Company.class))).thenAnswer(inv -> {
+        when(companyRepository.saveAndFlush(any(Company.class))).thenAnswer(inv -> {
             Company saved = inv.getArgument(0);
             saved.setId(201L);
             return saved;
@@ -72,7 +84,7 @@ class CompanyServiceTest {
         CompanyProfileResponse response = companyService.createOwnProfile(21L, request);
 
         ArgumentCaptor<Company> captor = ArgumentCaptor.forClass(Company.class);
-        verify(companyRepository).save(captor.capture());
+        verify(companyRepository).saveAndFlush(captor.capture());
 
         Company saved = captor.getValue();
         assertThat(saved.getCompanyName()).isEqualTo("Acme Cloud Labs");
@@ -85,7 +97,7 @@ class CompanyServiceTest {
     @Test
     void createOwnProfile_rejectsNonCompanyUser() {
         companyUser.setRole(UserRole.STUDENT);
-        when(userAccountLookupService.getRequiredUser(21L)).thenReturn(companyUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(21L)).thenReturn(companyUser);
 
         assertThatThrownBy(() -> companyService.createOwnProfile(21L, buildValidProfileRequest()))
                 .isInstanceOf(ForbiddenOperationException.class);
@@ -93,7 +105,7 @@ class CompanyServiceTest {
 
     @Test
     void createOwnProfile_rejectsDuplicateUserProfileOrCompanyName() {
-        when(userAccountLookupService.getRequiredUser(21L)).thenReturn(companyUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(21L)).thenReturn(companyUser);
         when(companyRepository.existsByUserId(21L)).thenReturn(true);
 
         assertThatThrownBy(() -> companyService.createOwnProfile(21L, buildValidProfileRequest()))
@@ -121,7 +133,7 @@ class CompanyServiceTest {
         request.setContactEmail("hr@technova.io");
         request.setRecruiterInfo(buildValidProfileRequest().getRecruiterInfo());
 
-        when(userAccountLookupService.getRequiredUser(77L)).thenReturn(studentUser);
+        when(userAccountLookupService.getRequiredUserForUpdate(77L)).thenReturn(studentUser);
 
         assertThatThrownBy(() -> companyService.createCompanyByAdmin(request))
                 .isInstanceOf(BadRequestException.class)
@@ -210,6 +222,69 @@ class CompanyServiceTest {
 
         assertThatThrownBy(() -> companyService.deleteCompany(404L))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void listCompaniesAndUnprofiledUsers_rejectUnsupportedAndSensitiveSortFields() {
+        Pageable badCompanySort = PageRequest.of(0, 10, Sort.by("user.password"));
+        assertThatThrownBy(() -> companyService.listCompanies(null, null, null, null, null, badCompanySort))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Unsupported sort field 'user.password'");
+
+        Pageable badUserSort = PageRequest.of(0, 10, Sort.by("password"));
+        assertThatThrownBy(() -> companyService.listUnprofiledCompanyUsers(null, badUserSort))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Unsupported sort field 'password'");
+
+        Pageable validUserSort = PageRequest.of(0, 10, Sort.by("createdAt").descending());
+        when(companyRepository.findUnprofiledCompanyUsers("%acme%", validUserSort))
+                .thenReturn(new PageImpl<>(java.util.List.of(companyUser), validUserSort, 1));
+
+        PagedResponse<UnprofiledCompanyUserResponse> res = companyService.listUnprofiledCompanyUsers(
+                "  Acme ", validUserSort
+        );
+        assertThat(res.getContent()).hasSize(1);
+        assertThat(res.getContent().get(0).getUserId()).isEqualTo(21L);
+    }
+
+    @Test
+    void createOwnProfile_convertsConcurrentDataIntegrityViolationToDuplicateResource() {
+        when(userAccountLookupService.getRequiredUserForUpdate(21L)).thenReturn(companyUser);
+        when(companyRepository.existsByUserId(21L)).thenReturn(false, true);
+        when(companyRepository.existsByCompanyNameIgnoreCase("Acme Cloud Labs")).thenReturn(false);
+        when(companyRepository.saveAndFlush(any(Company.class)))
+                .thenThrow(new DataIntegrityViolationException("Duplicate entry for user_id"));
+
+        assertThatThrownBy(() -> companyService.createOwnProfile(21L, buildValidProfileRequest()))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Company profile already exists for this user");
+    }
+
+    @Test
+    void updateCompanyAccountStatus_togglesEnabledAndRevokesRefreshTokensOnDisable() {
+        Company existing = new Company();
+        existing.setId(50L);
+        existing.setUser(companyUser);
+        companyMapper.applyProfileRequest(existing, buildValidProfileRequest());
+
+        when(companyRepository.findDetailedById(50L)).thenReturn(Optional.of(existing));
+        when(userAccountLookupService.getRequiredUserForUpdate(21L)).thenReturn(companyUser);
+
+        CompanyAccountStatusRequest disableReq = new CompanyAccountStatusRequest();
+        disableReq.setEnabled(false);
+
+        CompanyProfileResponse disabled = companyService.updateCompanyAccountStatus(50L, disableReq);
+        assertThat(disabled.isAccountEnabled()).isFalse();
+        assertThat(companyUser.isEnabled()).isFalse();
+        verify(refreshTokenService).revokeAllUserTokens(21L);
+
+        CompanyAccountStatusRequest enableReq = new CompanyAccountStatusRequest();
+        enableReq.setEnabled(true);
+
+        CompanyProfileResponse enabled = companyService.updateCompanyAccountStatus(50L, enableReq);
+        assertThat(enabled.isAccountEnabled()).isTrue();
+        assertThat(companyUser.isEnabled()).isTrue();
+        verifyNoMoreInteractions(refreshTokenService);
     }
 
     private CompanyProfileRequest buildValidProfileRequest() {

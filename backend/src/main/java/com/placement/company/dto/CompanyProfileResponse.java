@@ -15,6 +15,7 @@ public class CompanyProfileResponse {
     private final Long userId;
     private final String accountFullName;
     private final String accountEmail;
+    private final boolean accountEnabled;
     private final String companyName;
     private final String industry;
     private final String website;

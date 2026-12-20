@@ -389,11 +389,18 @@ Response (`200 OK`):
 | `PUT` | `/api/v1/companies/me` | `COMPANY` | Update own company profile (resets `VERIFIED` to `PENDING` if identity fields change) |
 | `PATCH` | `/api/v1/companies/me/recruiter` | `COMPANY` | Update primary recruiter details |
 | `POST` | `/api/v1/companies` | `SUPER_ADMIN` | Create company profile linked to an existing `COMPANY` user |
-| `GET` | `/api/v1/companies` | `SUPER_ADMIN` | List and filter companies with pagination |
+| `GET` | `/api/v1/companies` | `SUPER_ADMIN` | List and filter companies with pagination and safe sort allowlist |
+| `GET` | `/api/v1/companies/unprofiled-users` | `SUPER_ADMIN` | List registered `COMPANY` users without an existing company profile |
 | `GET` | `/api/v1/companies/{companyId}` | `SUPER_ADMIN` | Fetch full company profile by ID |
 | `PUT` | `/api/v1/companies/{companyId}` | `SUPER_ADMIN` | Admin update of company profile |
 | `PATCH` | `/api/v1/companies/{companyId}/verification` | `SUPER_ADMIN` | Verify or reject company (`PENDING`, `VERIFIED`, `REJECTED`) |
+| `PATCH` | `/api/v1/companies/{companyId}/account-status` | `SUPER_ADMIN` | Enable or disable the associated `COMPANY` user account |
 | `DELETE` | `/api/v1/companies/{companyId}` | `SUPER_ADMIN` | Delete company profile record (keeps `users` account) |
+
+> **Ownership & Access Rules**:
+> - `COMPANY` users can create, view, and update **only their own** company profile and primary recruiter info via `/api/v1/companies/me` and `/api/v1/companies/me/recruiter` (resolved from the authenticated JWT principal). `COMPANY` users cannot access `/api/v1/companies` or another company's profile (`403 Forbidden`).
+> - `BRANCH_ADMIN` has no company-management privileges and receives `403 Forbidden` on all `/api/v1/companies/**` endpoints.
+> - `accountEnabled` (`true` = `Active`, `false` = `Disabled`) is exposed on both `CompanyProfileResponse` and `CompanySummaryResponse`.
 
 ### Example Payloads
 
@@ -431,6 +438,7 @@ Response (`201 Created` / `200 OK`):
     "userId": 21,
     "accountFullName": "Acme Talent Team",
     "accountEmail": "talent@acme.com",
+    "accountEnabled": true,
     "companyName": "Acme Cloud Labs",
     "industry": "Cloud Software",
     "website": "https://acme.com",
@@ -476,7 +484,37 @@ Request body:
 Request body: Same payload as `CompanyProfileRequest` with top-level `"userId": 21` referencing an existing `COMPANY` user account.
 
 #### 4. Admin List / Filter Companies (`GET /api/v1/companies`)
-Query parameters (all optional): `industry`, `location`, `companySize`, `verificationStatus`, `search`, `page`, `size`, `sort`.
+Query parameters (all optional): `industry`, `location`, `companySize`, `verificationStatus`, `search`, `page`, `size`, `sort` (allowed sort fields: `id`, `companyName`, `industry`, `location`, `companySize`, `verificationStatus`, `createdAt`, `updatedAt`, `user.fullName`, `user.email`; unsupported or sensitive sort fields such as `user.password` return `400 Bad Request`).
+
+#### 4A. Admin List Unprofiled Company Users (`GET /api/v1/companies/unprofiled-users`)
+- **Required Role**: `SUPER_ADMIN` only (`403 Forbidden` for `BRANCH_ADMIN`, `COMPANY`, `STUDENT`).
+- **Query Parameters (all optional)**: `search` (case-insensitive match on `fullName` or `email`), `page`, `size` (default `20`), `sort` (default `createdAt,desc`; allowed fields: `id`, `fullName`, `email`, `enabled`, `createdAt`).
+- **Behavior**: Returns only registered `COMPANY` users who do not yet have a record in `companies`. Excludes already-profiled companies, `STUDENT`, and admin accounts. Safe DTO omits password hashes, JWTs, and refresh tokens.
+
+Response (`200 OK`):
+```json
+{
+  "success": true,
+  "message": "Unprofiled company users fetched successfully",
+  "data": {
+    "content": [
+      {
+        "userId": 24,
+        "fullName": "Beta Recruiter",
+        "email": "beta@beta.io",
+        "enabled": true,
+        "createdAt": "2026-12-20T18:10:00"
+      }
+    ],
+    "page": 0,
+    "size": 20,
+    "totalElements": 1,
+    "totalPages": 1,
+    "last": true
+  },
+  "timestamp": "2026-12-20T12:40:00Z"
+}
+```
 
 #### 5. Admin Verify / Reject Company (`PATCH /api/v1/companies/{companyId}/verification`)
 Request body (`verificationRemarks` required when `REJECTED`):
@@ -486,6 +524,18 @@ Request body (`verificationRemarks` required when `REJECTED`):
   "verificationRemarks": "Corporate domain and MCA registration verified."
 }
 ```
+
+#### 6. Admin Activate / Deactivate Company Account (`PATCH /api/v1/companies/{companyId}/account-status`)
+- **Required Role**: `SUPER_ADMIN` only.
+- **Behavior**: Updates `User.enabled` for the associated `COMPANY` user. When `enabled` is set to `false` (`Disabled`), all active refresh tokens for that user are immediately revoked and subsequent login/refresh attempts are rejected, while preserving the company profile and any linked placement drives.
+
+Request body:
+```json
+{
+  "enabled": false
+}
+```
+Response (`200 OK`): Returns `ApiResponse<CompanyProfileResponse>` with updated `"accountEnabled": false`.
 
 ---
 

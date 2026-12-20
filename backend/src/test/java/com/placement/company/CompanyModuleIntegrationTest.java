@@ -2,15 +2,16 @@ package com.placement.company;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.placement.auth.dto.LoginPortal;
 import com.placement.auth.dto.LoginRequest;
+import com.placement.auth.dto.RefreshTokenRequest;
 import com.placement.auth.dto.RegisterRequest;
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.repository.UserRepository;
-import com.placement.company.dto.CompanyProfileRequest;
-import com.placement.company.dto.CompanyVerificationRequest;
-import com.placement.company.dto.RecruiterInfoDto;
-import com.placement.company.dto.UpdateRecruiterInfoRequest;
+import com.placement.company.dto.*;
 import com.placement.company.entity.CompanySize;
 import com.placement.company.entity.CompanyVerificationStatus;
 import org.junit.jupiter.api.Test;
@@ -150,6 +151,167 @@ class CompanyModuleIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.verificationStatus").value("PENDING"))
                 .andExpect(jsonPath("$.data.verifiedByUserId").isEmpty());
+    }
+
+    @Test
+    void phase4bHardening_enforcesSortAllowlistUnprofiledLookupBranchIsolationAndAccountDeactivation() throws Exception {
+        User superAdmin = new User();
+        superAdmin.setFullName("Super Admin");
+        superAdmin.setEmail("super.company.p4b@college.edu");
+        superAdmin.setPassword(passwordEncoder.encode("AdminPass@123"));
+        superAdmin.setRole(UserRole.SUPER_ADMIN);
+        superAdmin.setEnabled(true);
+        userRepository.save(superAdmin);
+
+        User branchAdmin = new User();
+        branchAdmin.setFullName("IT Branch Admin");
+        branchAdmin.setEmail("it.admin.p4b@college.edu");
+        branchAdmin.setPassword(passwordEncoder.encode("AdminPass@123"));
+        branchAdmin.setRole(UserRole.BRANCH_ADMIN);
+        branchAdmin.setInstitution(Institution.JECRC_FOUNDATION);
+        branchAdmin.setBranch(DepartmentBranch.IT);
+        branchAdmin.setEnabled(true);
+        userRepository.save(branchAdmin);
+
+        User studentUser = new User();
+        studentUser.setFullName("Student User");
+        studentUser.setEmail("student.it27@jecrc.ac.in");
+        studentUser.setPassword(passwordEncoder.encode("Pass@123"));
+        studentUser.setRole(UserRole.STUDENT);
+        studentUser.setInstitution(Institution.JECRC_FOUNDATION);
+        studentUser.setBranch(DepartmentBranch.IT);
+        studentUser.setEnabled(true);
+        userRepository.save(studentUser);
+
+        // Register two COMPANY users: one will create a profile, one remains unprofiled
+        RegisterRequest profiledReg = new RegisterRequest();
+        profiledReg.setFullName("Alpha HR");
+        profiledReg.setEmail("alpha.p4b@alpha.io");
+        profiledReg.setPassword("CompanyPass@123");
+        profiledReg.setRole(UserRole.COMPANY);
+        MvcResult alphaAuth = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(profiledReg)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode alphaJson = objectMapper.readTree(alphaAuth.getResponse().getContentAsString()).path("data");
+        String alphaToken = alphaJson.path("accessToken").asText();
+        String alphaRefresh = alphaJson.path("refreshToken").asText();
+
+        RegisterRequest unprofiledReg = new RegisterRequest();
+        unprofiledReg.setFullName("Beta Recruiter");
+        unprofiledReg.setEmail("beta.p4b@beta.io");
+        unprofiledReg.setPassword("CompanyPass@123");
+        unprofiledReg.setRole(UserRole.COMPANY);
+        MvcResult betaAuth = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(unprofiledReg)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long betaUserId = objectMapper.readTree(betaAuth.getResponse().getContentAsString())
+                .path("data").path("user").path("id").asLong();
+
+        // Alpha creates profile; duplicate creation for Alpha returns 409
+        MvcResult createdAlpha = mockMvc.perform(post("/api/v1/companies/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(buildProfileRequest("Alpha Corp", "https://alpha.io"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.accountEnabled").value(true))
+                .andReturn();
+        long alphaCompanyId = objectMapper.readTree(createdAlpha.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+
+        mockMvc.perform(post("/api/v1/companies/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + alphaToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(buildProfileRequest("Alpha Corp 2", "https://alpha2.io"))))
+                .andExpect(status().isConflict());
+
+        // Login Super Admin & Branch Admin
+        String superToken = login(superAdmin.getEmail(), "AdminPass@123", LoginPortal.ADMIN);
+        String branchToken = login(branchAdmin.getEmail(), "AdminPass@123", LoginPortal.ADMIN);
+
+        // BRANCH_ADMIN cannot access /api/v1/companies or /unprofiled-users or /account-status
+        mockMvc.perform(get("/api/v1/companies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + branchToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/companies/unprofiled-users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + branchToken))
+                .andExpect(status().isForbidden());
+
+        // Invalid sort rejected with 400
+        mockMvc.perform(get("/api/v1/companies")
+                        .param("sort", "user.password,asc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isBadRequest());
+
+        // Unprofiled lookup returns only Beta (excludes Alpha, Student, Admins) without sensitive fields
+        MvcResult unprofiledRes = mockMvc.perform(get("/api/v1/companies/unprofiled-users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].userId").value(betaUserId))
+                .andReturn();
+        org.assertj.core.api.Assertions.assertThat(unprofiledRes.getResponse().getContentAsString())
+                .doesNotContain("password")
+                .doesNotContain("refreshToken")
+                .doesNotContain("accessToken");
+
+        // Disable Alpha account -> revokes refresh token & blocks login, while keeping company record
+        CompanyAccountStatusRequest disableReq = new CompanyAccountStatusRequest();
+        disableReq.setEnabled(false);
+        mockMvc.perform(patch("/api/v1/companies/{id}/account-status", alphaCompanyId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(disableReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountEnabled").value(false));
+
+        RefreshTokenRequest refreshReq = new RefreshTokenRequest();
+        refreshReq.setRefreshToken(alphaRefresh);
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(refreshReq)))
+                .andExpect(status().isUnauthorized());
+
+        LoginRequest disabledLogin = new LoginRequest();
+        disabledLogin.setEmail("alpha.p4b@alpha.io");
+        disabledLogin.setPassword("CompanyPass@123");
+        disabledLogin.setExpectedPortal(LoginPortal.COMPANY);
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(disabledLogin)))
+                .andExpect(status().isForbidden());
+
+        // Re-enable Alpha account -> login succeeds again
+        CompanyAccountStatusRequest enableReq = new CompanyAccountStatusRequest();
+        enableReq.setEnabled(true);
+        mockMvc.perform(patch("/api/v1/companies/{id}/account-status", alphaCompanyId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(enableReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountEnabled").value(true));
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(disabledLogin)))
+                .andExpect(status().isOk());
+    }
+
+    private String login(String email, String password, LoginPortal portal) throws Exception {
+        LoginRequest req = new LoginRequest();
+        req.setEmail(email);
+        req.setPassword(password);
+        req.setExpectedPortal(portal);
+        MvcResult res = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString())
+                .path("data").path("accessToken").asText();
     }
 
     private CompanyProfileRequest buildProfileRequest(String name, String website) {
