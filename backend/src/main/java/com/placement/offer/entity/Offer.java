@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
         },
         indexes = {
                 @Index(name = "idx_offers_status", columnList = "status"),
+                @Index(name = "idx_offers_status_responded_at", columnList = "status, responded_at"),
                 @Index(name = "idx_offers_ctc_lpa", columnList = "ctc_lpa"),
                 @Index(name = "idx_offers_release_date", columnList = "offer_release_date"),
                 @Index(name = "idx_offers_expiry_date", columnList = "offer_expiry_date"),

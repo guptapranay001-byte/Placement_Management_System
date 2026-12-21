@@ -37,6 +37,7 @@ export default function Dashboard() {
   const [error, setError] = useState('');
 
   const [dashboard, setDashboard] = useState(null);
+  const [branchDashboard, setBranchDashboard] = useState(null);
   const [placementAnalytics, setPlacementAnalytics] = useState(null);
   const [trends, setTrends] = useState([]);
   const [pendingStudents, setPendingStudents] = useState([]);
@@ -45,6 +46,22 @@ export default function Dashboard() {
   const [recentNotifications, setRecentNotifications] = useState([]);
 
   const loadAdminDashboard = useCallback(async () => {
+    if (isBranchAdmin && !isSuperAdmin) {
+      setLoading(true);
+      setError('');
+      try {
+        const data = await dashboardService.getBranchAdminDashboard();
+        setBranchDashboard(data);
+      } catch (err) {
+        const parsed = parseApiError(err, 'Unable to load branch coordinator dashboard');
+        setError(parsed.message);
+        setBranchDashboard(null);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (!isSuperAdmin) {
       setLoading(false);
       return;
@@ -98,7 +115,7 @@ export default function Dashboard() {
     );
 
     setLoading(false);
-  }, [isSuperAdmin]);
+  }, [isBranchAdmin, isSuperAdmin]);
 
   useEffect(() => {
     loadAdminDashboard();
@@ -109,10 +126,33 @@ export default function Dashboard() {
   }
 
   if (isBranchAdmin && !isSuperAdmin) {
+    if (error && !branchDashboard) {
+      return (
+        <div className="mx-auto max-w-4xl rounded-xl border border-red-200 bg-red-50 p-6">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+            <div>
+              <h2 className="text-sm font-semibold text-red-900">
+                Unable to Load Branch Admin Dashboard
+              </h2>
+              <p className="mt-1 text-sm text-red-700">{error}</p>
+              <button
+                type="button"
+                onClick={loadAdminDashboard}
+                className="mt-3 rounded-lg bg-red-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+              >
+                Retry
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <BranchAdminOverview
         user={user}
-        assignedBranch={branch || user?.branch}
+        assignedBranch={branchDashboard?.assignedBranch || branch || user?.branch}
+        dashboard={branchDashboard}
       />
     );
   }
@@ -312,6 +352,7 @@ export default function Dashboard() {
                 ['Shortlisted', applications?.shortlisted ?? 0],
                 ['Selected', applications?.selected ?? 0],
                 ['Rejected', applications?.rejected ?? 0],
+                ['Withdrawn', applications?.withdrawn ?? 0],
               ]}
             />
             <StageRow
@@ -336,6 +377,7 @@ export default function Dashboard() {
                 ['Accepted', offers?.accepted ?? 0],
                 ['Rejected', offers?.rejected ?? 0],
                 ['Expired', offers?.expired ?? 0],
+                ['Withdrawn', offers?.withdrawn ?? 0],
               ]}
             />
           </div>
@@ -631,11 +673,14 @@ function EmptyBox({ message }) {
   );
 }
 
-function BranchAdminOverview({ user, assignedBranch }) {
+function BranchAdminOverview({ user, assignedBranch, dashboard }) {
   const branchText = getBranchLabel(assignedBranch);
+  const students = dashboard?.studentStatistics;
+  const placement = dashboard?.placementStatistics;
+  const drives = dashboard?.driveStatistics;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6">
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -666,12 +711,110 @@ function BranchAdminOverview({ user, assignedBranch }) {
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
             <Link
+              to="/admin/drives"
+              className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+            >
+              <Briefcase className="h-4 w-4" />
+              Manage Drives
+            </Link>
+            <Link
               to="/admin/notifications"
               className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Bell className="h-4 w-4" />
               View Notifications
             </Link>
+          </div>
+        </div>
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiCard
+          title="Branch Students"
+          value={students?.totalRegisteredStudents ?? 0}
+          subtitle={`${students?.verifiedStudents ?? 0} verified · ${
+            students?.pendingVerificationStudents ?? 0
+          } pending`}
+          icon={Users}
+          accent="bg-blue-50 text-blue-700 border-blue-200"
+        />
+        <KpiCard
+          title="Placement Rate"
+          value={`${placement?.placementPercentage ?? 0}%`}
+          subtitle={`${placement?.totalPlacedStudents ?? 0} placed of ${
+            placement?.totalEligibleStudents ?? 0
+          } eligible`}
+          icon={TrendingUp}
+          accent="bg-emerald-50 text-emerald-700 border-emerald-200"
+        />
+        <KpiCard
+          title="Eligible Drives"
+          value={drives?.totalAccessibleDrives ?? 0}
+          subtitle={`${drives?.currentlyOpenDrives ?? 0} currently open · ${
+            drives?.completedDrives ?? 0
+          } completed`}
+          icon={Briefcase}
+          accent="bg-purple-50 text-purple-700 border-purple-200"
+        />
+        <KpiCard
+          title="Highest Package"
+          value={formatPackageLpa(placement?.highestPackage)}
+          subtitle={`Avg ${formatPackageLpa(placement?.averagePackage)} · ${
+            placement?.acceptedOffersCount ?? 0
+          } accepted offers`}
+          icon={Award}
+          accent="bg-indigo-50 text-indigo-700 border-indigo-200"
+        />
+      </section>
+
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Users className="h-5 w-5 text-blue-700" />
+              <h2 className="text-base font-semibold text-slate-900">
+                Branch Student Breakdown
+              </h2>
+            </div>
+            <Link
+              to="/admin/students"
+              className="text-xs font-semibold text-blue-700 hover:underline"
+            >
+              Open Roster
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <MetricTile label="Verified" value={students?.verifiedStudents ?? 0} />
+            <MetricTile label="Pending Review" value={students?.pendingVerificationStudents ?? 0} />
+            <MetricTile label="Rejected Profile" value={students?.rejectedStudents ?? 0} />
+            <MetricTile label="Placed" value={students?.placedStudents ?? 0} />
+            <MetricTile label="Unplaced" value={students?.unplacedStudents ?? 0} />
+            <MetricTile label="Opted Out" value={students?.optedOutStudents ?? 0} />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Briefcase className="h-5 w-5 text-purple-700" />
+              <h2 className="text-base font-semibold text-slate-900">
+                Branch Placement Drives
+              </h2>
+            </div>
+            <Link
+              to="/admin/drives"
+              className="text-xs font-semibold text-blue-700 hover:underline"
+            >
+              View Drives
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <MetricTile label="Currently Open" value={drives?.currentlyOpenDrives ?? 0} />
+            <MetricTile label="Status Open" value={drives?.openDrives ?? 0} />
+            <MetricTile label="Draft" value={drives?.draftDrives ?? 0} />
+            <MetricTile label="Closed" value={drives?.closedDrives ?? 0} />
+            <MetricTile label="Completed" value={drives?.completedDrives ?? 0} />
+            <MetricTile label="Cancelled" value={drives?.cancelledDrives ?? 0} />
           </div>
         </div>
       </section>
@@ -687,12 +830,20 @@ function BranchAdminOverview({ user, assignedBranch }) {
             Role: <strong className="text-slate-800">BRANCH_ADMIN</strong> · Institution:{' '}
             <strong className="text-slate-800">JECRC Foundation</strong>
           </p>
-          <Link
-            to="/admin/students"
-            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
-          >
-            Manage {assignedBranch || 'Department'} Students <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="mt-3 flex flex-wrap gap-4">
+            <Link
+              to="/admin/students"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+            >
+              Manage {assignedBranch || 'Department'} Students <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            <Link
+              to="/admin/drives"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+            >
+              View {assignedBranch || 'Department'} Drives <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </div>
 
         <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-5 shadow-sm">
@@ -701,11 +852,11 @@ function BranchAdminOverview({ user, assignedBranch }) {
             Cross-Branch Protection Active
           </div>
           <p className="mt-2 text-sm font-semibold text-slate-900">
-            Other administrative modules remain restricted
+            Global analytics and other branches remain restricted
           </p>
           <p className="mt-1 text-xs leading-relaxed text-slate-700">
-            Student management is scoped exclusively to your assigned department branch, while
-            student deletion and un-scoped Super Admin modules remain protected.
+            Student management and read-only placement drive views are scoped exclusively to your
+            assigned department branch, while un-scoped Super Admin modules remain protected.
           </p>
         </div>
       </section>

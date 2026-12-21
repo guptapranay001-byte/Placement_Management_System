@@ -17,7 +17,8 @@ import org.springframework.lang.Nullable;
 
 import java.util.Optional;
 
-public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpecificationExecutor<Student> {
+public interface StudentRepository
+        extends JpaRepository<Student, Long>, JpaSpecificationExecutor<Student>, StudentRepositoryCustom {
 
     @Override
     @EntityGraph(attributePaths = {"user", "academicRecord"})

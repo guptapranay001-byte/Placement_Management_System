@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.BatchSize;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -22,6 +23,7 @@ import java.util.Set;
         name = "students",
         indexes = {
                 @Index(name = "idx_students_branch_grad", columnList = "branch, graduation_year"),
+                @Index(name = "idx_students_graduation_year", columnList = "graduation_year"),
                 @Index(name = "idx_students_verification_status", columnList = "verification_status"),
                 @Index(name = "idx_students_placement_status", columnList = "placement_status")
         }
@@ -106,11 +108,13 @@ public class Student {
     private Integer totalBacklogs = 0;
 
     // Skills & Certifications
+    @BatchSize(size = 25)
     @ElementCollection(fetch = FetchType.LAZY)
     @CollectionTable(name = "student_skills", joinColumns = @JoinColumn(name = "student_id"))
     @Column(name = "skill_name", nullable = false, length = 80)
     private Set<String> skills = new LinkedHashSet<>();
 
+    @BatchSize(size = 25)
     @ElementCollection(fetch = FetchType.LAZY)
     @CollectionTable(name = "student_certifications", joinColumns = @JoinColumn(name = "student_id"))
     @OrderColumn(name = "sort_order")

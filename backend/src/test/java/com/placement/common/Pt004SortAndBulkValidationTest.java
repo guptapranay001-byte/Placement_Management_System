@@ -63,6 +63,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -119,7 +120,7 @@ class Pt004SortAndBulkValidationTest {
                 resumeRepository, eligibilityCalculator, applicationMapper,
                 new ApplicationProperties(), eventPublisher
         );
-        when(applicationRepository.findAll(any(Specification.class), any(Pageable.class)))
+        when(applicationRepository.findSummaryPage(any(Specification.class), any(Pageable.class), anyBoolean()))
                 .thenReturn(Page.empty());
 
         service.listApplicationsForAdmin(
@@ -146,7 +147,7 @@ class Pt004SortAndBulkValidationTest {
                 studentRepository, driveRepository, new InterviewProperties(),
                 interviewMapper, eventPublisher
         );
-        when(interviewRepository.findAll(any(Specification.class), any(Pageable.class)))
+        when(interviewRepository.findSummaryPage(any(Specification.class), any(Pageable.class), anyBoolean()))
                 .thenReturn(Page.empty());
 
         service.listInterviewsForAdmin(
@@ -176,7 +177,7 @@ class Pt004SortAndBulkValidationTest {
         Student student = new Student();
         student.setId(5L);
         when(studentRepository.findByUserId(1L)).thenReturn(Optional.of(student));
-        when(offerRepository.findAll(any(Specification.class), any(Pageable.class)))
+        when(offerRepository.findSummaryPage(any(Specification.class), any(Pageable.class), any()))
                 .thenReturn(Page.empty());
 
         service.listOffersForAdmin(
@@ -206,7 +207,7 @@ class Pt004SortAndBulkValidationTest {
                 attendanceRepository, applicationRepository, driveRepository,
                 studentRepository, userAccountLookupService, attendanceMapper, FIXED_CLOCK
         );
-        when(attendanceRepository.findAll(any(Specification.class), any(Pageable.class)))
+        when(attendanceRepository.findAdminSummaryPage(any(Specification.class), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
         service.listAttendanceForAdmin(

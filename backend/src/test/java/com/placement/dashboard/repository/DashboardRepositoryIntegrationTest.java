@@ -36,9 +36,12 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -56,6 +59,8 @@ class DashboardRepositoryIntegrationTest {
     private DashboardQueryRepository dashboardQueryRepository;
     @Autowired
     private AnalyticsQueryRepository analyticsQueryRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private UserRepository userRepository;
@@ -115,11 +120,12 @@ class DashboardRepositoryIntegrationTest {
         // s2 holds a PENDING offer whose deadline already passed -> must be counted as EXPIRED before scheduler runs
         createOffer(a3, OfferStatus.PENDING, new BigDecimal("35.00"), now.minusDays(3), now.minusHours(1), null);
 
-        var adminStudentStats = dashboardQueryRepository.fetchAdminStudentStatistics();
+        var adminStudentAggregate = dashboardQueryRepository.fetchAdminStudentStatisticsWithEligible();
+        var adminStudentStats = adminStudentAggregate.studentStatistics();
         assertThat(adminStudentStats.getTotalRegisteredStudents()).isEqualTo(4L);
         assertThat(adminStudentStats.getPlacedStudents()).isEqualTo(1L);
         assertThat(adminStudentStats.getOptedOutStudents()).isEqualTo(1L);
-        assertThat(dashboardQueryRepository.fetchAdminEligibleStudentCount()).isEqualTo(2L);
+        assertThat(adminStudentAggregate.eligibleStudents()).isEqualTo(2L);
 
         var adminOfferStats = dashboardQueryRepository.fetchAdminOfferStatistics(now);
         assertThat(adminOfferStats.getAccepted()).isEqualTo(2L);
@@ -183,6 +189,130 @@ class DashboardRepositoryIntegrationTest {
         assertThat(dashboardQueryRepository.findCandidateOpenDrivesForEligibility(s2, "CSE", now))
                 .extracting(PlacementDrive::getJobTitle)
                 .containsExactly("CSE Core");
+    }
+
+    @Test
+    void phase7cQueries_alignOfferDatesDeduplicateMonthlyPlacementsScopePlacementAndPreserveBranchParity() {
+        LocalDateTime aug = LocalDateTime.of(2026, 8, 10, 10, 0);
+        LocalDateTime nov = LocalDateTime.of(2026, 11, 20, 10, 0);
+        LocalDateTime dec = LocalDateTime.of(2026, 12, 10, 10, 0);
+        LocalDateTime now = LocalDateTime.of(2026, 12, 20, 12, 0);
+
+        Student csePlaced = createStudent("cse.placed@jecrc.ac.in", "CSE Placed", "23CS101", "CSE", 2027,
+                VerificationStatus.VERIFIED, PlacementStatus.PLACED);
+        Student csaiUnplaced = createStudent("csai.unplaced@jecrc.ac.in", "CSAI Unplaced", "23CAI101", "CSAI", 2027,
+                VerificationStatus.VERIFIED, PlacementStatus.UNPLACED);
+
+        // Students registered in August (not December) to verify placement activity date filtering
+        jdbcTemplate.update("update students set created_at = ? where id in (?, ?)",
+                Timestamp.valueOf(aug), csePlaced.getId(), csaiUnplaced.getId());
+
+        Company alpha = createCompany("hr@alpha-pt.com", "Alpha Systems", CompanyVerificationStatus.VERIFIED);
+        Company beta = createCompany("hr@beta-pt.com", "Beta Labs", CompanyVerificationStatus.VERIFIED);
+        Company gamma = createCompany("hr@gamma-pt.com", "Gamma Cloud", CompanyVerificationStatus.VERIFIED);
+        jdbcTemplate.update("update companies set created_at = ? where id in (?, ?, ?)",
+                Timestamp.valueOf(nov), alpha.getId(), beta.getId(), gamma.getId());
+
+        PlacementDrive alphaDrive = createDrive(alpha, "Alpha CSE Role", DriveStatus.OPEN, nov.minusDays(2), now.plusDays(5));
+        alphaDrive.getEligibleBranches().add("CSE");
+        driveRepository.saveAndFlush(alphaDrive);
+
+        PlacementDrive betaDrive = createDrive(beta, "Beta CSAI & CSE", DriveStatus.OPEN, nov.minusDays(2), now.plusDays(5));
+        betaDrive.getEligibleBranches().addAll(Set.of("CSE", "CSAI"));
+        driveRepository.saveAndFlush(betaDrive);
+
+        // Application submitted in November, offer released in November, ACCEPTED in December
+        Application novAppAlpha = createApp(csePlaced, alphaDrive, ApplicationStatus.SELECTED);
+        jdbcTemplate.update("update applications set applied_at = ? where id = ?",
+                Timestamp.valueOf(nov), novAppAlpha.getId());
+        createOffer(novAppAlpha, OfferStatus.ACCEPTED, new BigDecimal("16.00"), nov, now.plusDays(5), dec);
+
+        // Same student ALSO applied & accepted another offer earlier in November -> must not double-count studentsPlaced across Nov & Dec
+        Application novAppBeta = createApp(csePlaced, betaDrive, ApplicationStatus.SELECTED);
+        jdbcTemplate.update("update applications set applied_at = ? where id = ?",
+                Timestamp.valueOf(nov), novAppBeta.getId());
+        createOffer(novAppBeta, OfferStatus.ACCEPTED, new BigDecimal("12.00"), nov, now.plusDays(5), nov.plusDays(1));
+
+        // CSAI student applied in Dec to Beta & rejected at Beta; draft + withdrawn + overdue/no-show interviews
+        Application decAppBeta = createApp(csaiUnplaced, betaDrive, ApplicationStatus.REJECTED);
+        jdbcTemplate.update("update applications set applied_at = ? where id = ?",
+                Timestamp.valueOf(dec), decAppBeta.getId());
+        createOffer(decAppBeta, OfferStatus.DRAFT, new BigDecimal("10.00"), null, now.plusDays(5), null);
+
+        createInterview(decAppBeta, 1, InterviewStatus.SCHEDULED, now.minusHours(2)); // overdue
+        createInterview(decAppBeta, 2, InterviewStatus.NO_SHOW, now.minusDays(1)); // no-show
+
+        // Dec filter: Alpha has 0 Dec applications and 1 Dec offer acceptance (from Nov app)
+        AnalyticsFilter decFilter = new AnalyticsFilter(
+                null, null, null, null,
+                LocalDateTime.of(2026, 12, 1, 0, 0),
+                LocalDateTime.of(2026, 12, 31, 23, 59)
+        );
+        var decCompanyApps = analyticsQueryRepository.fetchCompanyApplicationMetrics(
+                List.of(alpha.getId(), beta.getId()), decFilter);
+        var decCompanyOffers = analyticsQueryRepository.fetchCompanyOfferMetrics(
+                List.of(alpha.getId(), beta.getId()), decFilter);
+
+        assertThat(decCompanyApps.get(alpha.getId())).isNull();
+        assertThat(decCompanyOffers.get(alpha.getId()).offersIssued()).isZero();
+        assertThat(decCompanyOffers.get(alpha.getId()).offersAccepted()).isEqualTo(1L);
+        assertThat(decCompanyApps.get(beta.getId()).applicationsReceived()).isEqualTo(1L);
+        assertThat(decCompanyApps.get(beta.getId()).cohortAcceptedOffers()).isZero();
+
+        // /analytics/placement filters by companyId, driveId, and placement-activity date (not Aug created_at)
+        var alphaPlacement = analyticsQueryRepository.fetchStudentPlacementTotals(
+                new AnalyticsFilter(null, null, alpha.getId(), null, null, null));
+        assertThat(alphaPlacement.totalRegistered()).isEqualTo(1L);
+        assertThat(alphaPlacement.placed()).isEqualTo(1L);
+
+        var decActivityPlacement = analyticsQueryRepository.fetchStudentPlacementTotals(decFilter);
+        assertThat(decActivityPlacement.totalRegistered()).isEqualTo(2L);
+        assertThat(decActivityPlacement.placed()).isEqualTo(1L);
+
+        // Monthly trends count csePlaced once in earliest month (Nov=1, Dec=0) while offersAccepted counts in both (Nov=1, Dec=1)
+        var monthlyAccepted = analyticsQueryRepository.fetchMonthlyOffersAcceptedAndStudentsPlaced(
+                new AnalyticsFilter(null, null, null, null, null, null));
+        assertThat(monthlyAccepted).hasSize(2);
+        assertThat(monthlyAccepted.get(0).month()).isEqualTo(11);
+        assertThat(monthlyAccepted.get(0).primaryCount()).isEqualTo(1L);
+        assertThat(monthlyAccepted.get(0).secondaryCount()).isEqualTo(1L);
+        assertThat(monthlyAccepted.get(1).month()).isEqualTo(12);
+        assertThat(monthlyAccepted.get(1).primaryCount()).isEqualTo(1L);
+        assertThat(monthlyAccepted.get(1).secondaryCount()).isZero();
+
+        // Deterministic company pagination tie-breaker when createdAt is identical across all 3 companies
+        var p0 = analyticsQueryRepository.fetchFilteredCompanyPage(
+                new AnalyticsFilter(null, null, null, null, null, null),
+                PageRequest.of(0, 2, Sort.by(Sort.Direction.DESC, "createdAt")));
+        var p1 = analyticsQueryRepository.fetchFilteredCompanyPage(
+                new AnalyticsFilter(null, null, null, null, null, null),
+                PageRequest.of(1, 2, Sort.by(Sort.Direction.DESC, "createdAt")));
+        assertThat(p0.getContent()).extracting(AnalyticsQueryRepository.CompanyHeaderRow::companyId)
+                .containsExactly(alpha.getId(), beta.getId());
+        assertThat(p1.getContent()).extracting(AnalyticsQueryRepository.CompanyHeaderRow::companyId)
+                .containsExactly(gamma.getId());
+
+        // Branch Admin queries keep CSE and CSAI completely separate and exclude DRAFT from Company Offers Issued
+        var cseBranchStats = dashboardQueryRepository.fetchBranchStudentStatisticsWithEligible("CSE");
+        var csaiBranchStats = dashboardQueryRepository.fetchBranchStudentStatisticsWithEligible("CSAI");
+        assertThat(cseBranchStats.studentStatistics().getTotalRegisteredStudents()).isEqualTo(1L);
+        assertThat(cseBranchStats.studentStatistics().getPlacedStudents()).isEqualTo(1L);
+        assertThat(csaiBranchStats.studentStatistics().getTotalRegisteredStudents()).isEqualTo(1L);
+        assertThat(csaiBranchStats.studentStatistics().getPlacedStudents()).isZero();
+
+        assertThat(dashboardQueryRepository.fetchBranchDriveStatistics("CSE", now).getTotalAccessibleDrives()).isEqualTo(2L);
+        assertThat(dashboardQueryRepository.fetchBranchDriveStatistics("CSAI", now).getTotalAccessibleDrives()).isEqualTo(1L);
+
+        var betaOffers = dashboardQueryRepository.fetchCompanyOfferStats(beta.getId(), now);
+        assertThat(betaOffers.getTotalOffers()).isEqualTo(2L);
+        assertThat(betaOffers.getTotalOffersIssued()).isEqualTo(1L);
+        assertThat(betaOffers.getAccepted()).isEqualTo(1L);
+        assertThat(betaOffers.getDraft()).isEqualTo(1L);
+
+        var csaiInterviews = dashboardQueryRepository.fetchStudentInterviewStats(csaiUnplaced.getId(), now);
+        assertThat(csaiInterviews.getTotalInterviews()).isEqualTo(2L);
+        assertThat(csaiInterviews.getOverdueInterviews()).isEqualTo(1L);
+        assertThat(csaiInterviews.getNoShowInterviews()).isEqualTo(1L);
     }
 
     private Student createStudent(

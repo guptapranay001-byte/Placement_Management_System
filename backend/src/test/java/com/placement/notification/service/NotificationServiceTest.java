@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -194,14 +195,18 @@ class NotificationServiceTest {
         User disabledCompanyUser = buildUser(20L, "Disabled Corp", "disabled@corp.com", UserRole.COMPANY);
         disabledCompanyUser.setEnabled(false);
 
-        when(userAccountLookupService.getRequiredUser(10L)).thenReturn(studentUser);
-        when(userAccountLookupService.getRequiredUser(20L)).thenReturn(disabledCompanyUser);
+        jakarta.persistence.Tuple existingTuple = mock(jakarta.persistence.Tuple.class);
+        when(existingTuple.get(0, Long.class)).thenReturn(10L);
+        when(existingTuple.get(1, String.class)).thenReturn("OFFER:99:RELEASED");
+
+        when(userAccountLookupService.getRequiredUsersByIds(argThat(ids -> ids.containsAll(List.of(10L, 20L)))))
+                .thenReturn(Map.of(10L, studentUser, 20L, disabledCompanyUser));
         when(userAccountLookupService.findEnabledUsersByRoles(List.of(UserRole.SUPER_ADMIN)))
                 .thenReturn(List.of(adminUser));
-        when(notificationRepository.existsByRecipientUserIdAndEventKey(10L, "OFFER:99:RELEASED"))
-                .thenReturn(true);
-        when(notificationRepository.existsByRecipientUserIdAndEventKey(1L, "OFFER:99:RELEASED"))
-                .thenReturn(false);
+        when(notificationRepository.findExistingRecipientEventKeys(
+                argThat(ids -> ids.containsAll(List.of(10L, 1L))),
+                argThat(keys -> keys.contains("OFFER:99:RELEASED"))
+        )).thenReturn(List.of(existingTuple));
         when(notificationRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
 
         PlacementNotificationEvent event = mock(PlacementNotificationEvent.class);

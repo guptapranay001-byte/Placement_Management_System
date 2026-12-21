@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS students (
   UNIQUE KEY uk_students_user_id (user_id),
   UNIQUE KEY uk_students_enrollment_number (enrollment_number),
   KEY idx_students_branch_grad (branch, graduation_year),
+  KEY idx_students_graduation_year (graduation_year),
   KEY idx_students_verification_status (verification_status),
   KEY idx_students_placement_status (placement_status),
   CONSTRAINT fk_students_user FOREIGN KEY (user_id) REFERENCES users (id)
@@ -307,6 +308,7 @@ CREATE TABLE IF NOT EXISTS offers (
   UNIQUE KEY uk_offers_application_id (application_id),
   UNIQUE KEY uk_offers_letter_storage_key (offer_letter_storage_key),
   KEY idx_offers_status (status),
+  KEY idx_offers_status_responded_at (status, responded_at),
   KEY idx_offers_ctc_lpa (ctc_lpa),
   KEY idx_offers_release_date (offer_release_date),
   KEY idx_offers_expiry_date (offer_expiry_date),

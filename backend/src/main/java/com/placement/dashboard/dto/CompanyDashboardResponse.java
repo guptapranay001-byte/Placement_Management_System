@@ -32,8 +32,11 @@ public class CompanyDashboardResponse {
         private final String contactEmail;
         private final String contactNumber;
         private final String logoUrl;
+        private final String verificationRemarks;
         private final String recruiterName;
+        private final String recruiterDesignation;
         private final String recruiterEmail;
+        private final String recruiterPhone;
     }
 
     @Getter
@@ -64,13 +67,16 @@ public class CompanyDashboardResponse {
     public static class InterviewStats {
         private final long totalInterviews;
         private final long upcomingInterviews;
+        private final long overdueInterviews;
         private final long completedInterviews;
         private final long cancelledInterviews;
+        private final long noShowInterviews;
     }
 
     @Getter
     @Builder
     public static class OfferStats {
+        private final long totalOffers;
         private final long totalOffersIssued;
         private final long draft;
         private final long pending;

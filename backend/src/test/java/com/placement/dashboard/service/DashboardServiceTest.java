@@ -11,12 +11,16 @@ import com.placement.company.entity.RecruiterInfo;
 import com.placement.company.repository.CompanyRepository;
 import com.placement.dashboard.dto.AdminDashboardResponse;
 import com.placement.dashboard.dto.AdminDashboardResponse.*;
+import com.placement.dashboard.dto.BranchAdminDashboardResponse;
+import com.placement.dashboard.dto.BranchAdminDashboardResponse.BranchDriveStatistics;
 import com.placement.dashboard.dto.CompanyDashboardResponse;
 import com.placement.dashboard.dto.StudentDashboardResponse;
 import com.placement.dashboard.repository.DashboardQueryRepository;
+import com.placement.dashboard.repository.DashboardQueryRepository.BranchStudentAggregate;
 import com.placement.placement.dto.DriveEligibilityResponse;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.service.DriveEligibilityCalculator;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -54,6 +58,8 @@ class DashboardServiceTest {
     private CompanyRepository companyRepository;
     @Mock
     private DriveEligibilityCalculator eligibilityCalculator;
+    @Mock
+    private BranchAccessService branchAccessService;
 
     private DashboardService dashboardService;
 
@@ -64,6 +70,7 @@ class DashboardServiceTest {
                 studentRepository,
                 companyRepository,
                 eligibilityCalculator,
+                branchAccessService,
                 FIXED_CLOCK
         );
     }
@@ -72,18 +79,20 @@ class DashboardServiceTest {
     void adminDashboard_computesPlacementRateAndPackageSummaryCorrectly() {
         LocalDateTime now = LocalDateTime.now(FIXED_CLOCK);
 
-        when(dashboardQueryRepository.fetchAdminStudentStatistics()).thenReturn(
-                StudentStatistics.builder()
-                        .totalRegisteredStudents(12)
-                        .verifiedStudents(10)
-                        .pendingVerificationStudents(2)
-                        .rejectedStudents(0)
-                        .placedStudents(3)
-                        .unplacedStudents(7)
-                        .optedOutStudents(2)
-                        .build()
+        when(dashboardQueryRepository.fetchAdminStudentStatisticsWithEligible()).thenReturn(
+                new BranchStudentAggregate(
+                        StudentStatistics.builder()
+                                .totalRegisteredStudents(12)
+                                .verifiedStudents(10)
+                                .pendingVerificationStudents(2)
+                                .rejectedStudents(0)
+                                .placedStudents(3)
+                                .unplacedStudents(7)
+                                .optedOutStudents(2)
+                                .build(),
+                        8L
+                )
         );
-        when(dashboardQueryRepository.fetchAdminEligibleStudentCount()).thenReturn(8L);
         when(dashboardQueryRepository.fetchAdminCompanyStatistics()).thenReturn(
                 CompanyStatistics.builder().totalCompanies(5).verifiedCompanies(4).pendingVerificationCompanies(1).rejectedCompanies(0).build()
         );
@@ -119,8 +128,8 @@ class DashboardServiceTest {
     void adminDashboard_handlesEmptyDatabaseGracefullyWithoutDivisionByZero() {
         LocalDateTime now = LocalDateTime.now(FIXED_CLOCK);
 
-        when(dashboardQueryRepository.fetchAdminStudentStatistics()).thenReturn(StudentStatistics.builder().build());
-        when(dashboardQueryRepository.fetchAdminEligibleStudentCount()).thenReturn(0L);
+        when(dashboardQueryRepository.fetchAdminStudentStatisticsWithEligible())
+                .thenReturn(new BranchStudentAggregate(StudentStatistics.builder().build(), 0L));
         when(dashboardQueryRepository.fetchAdminCompanyStatistics()).thenReturn(CompanyStatistics.builder().build());
         when(dashboardQueryRepository.fetchAdminDriveStatistics()).thenReturn(PlacementDriveStatistics.builder().build());
         when(dashboardQueryRepository.fetchAdminApplicationStatistics()).thenReturn(ApplicationStatistics.builder().build());
@@ -150,23 +159,24 @@ class DashboardServiceTest {
         unplacedVerified.setId(100L);
         unplacedVerified.setUser(studentUser);
         unplacedVerified.setBranch("IT");
+        unplacedVerified.setGraduationYear(2027);
+        unplacedVerified.setCgpa(new BigDecimal("8.50"));
+        unplacedVerified.setActiveBacklogs(0);
+        unplacedVerified.setSkills(java.util.Set.of("Java"));
         unplacedVerified.setProfileCompletionPercentage(90);
         unplacedVerified.setVerificationStatus(VerificationStatus.VERIFIED);
         unplacedVerified.setPlacementStatus(PlacementStatus.UNPLACED);
 
-        PlacementDrive d1 = new PlacementDrive();
-        d1.setId(1L);
-        PlacementDrive d2 = new PlacementDrive();
-        d2.setId(2L);
-
         when(studentRepository.findDetailedByUserId(10L)).thenReturn(Optional.of(unplacedVerified));
         when(dashboardQueryRepository.countCurrentlyOpenDrivesForBranch("IT", now)).thenReturn(4L);
-        when(dashboardQueryRepository.findCandidateOpenDrivesForEligibility(unplacedVerified, "IT", now))
-                .thenReturn(List.of(d1, d2));
-        when(eligibilityCalculator.evaluate(unplacedVerified, d1, now))
-                .thenReturn(DriveEligibilityResponse.builder().eligible(true).build());
-        when(eligibilityCalculator.evaluate(unplacedVerified, d2, now))
-                .thenReturn(DriveEligibilityResponse.builder().eligible(false).build());
+        when(dashboardQueryRepository.findCandidateOpenDriveIdsForEligibility(unplacedVerified, "IT", now))
+                .thenReturn(List.of(1L, 2L));
+        when(dashboardQueryRepository.findRequiredSkillsByDriveIds(List.of(1L, 2L)))
+                .thenReturn(java.util.Map.of(1L, List.of("Java"), 2L, List.of("Rust")));
+        when(eligibilityCalculator.areRequiredSkillsSatisfied(unplacedVerified.getSkills(), List.of("Java")))
+                .thenReturn(true);
+        when(eligibilityCalculator.areRequiredSkillsSatisfied(unplacedVerified.getSkills(), List.of("Rust")))
+                .thenReturn(false);
         when(dashboardQueryRepository.fetchStudentApplicationStats(100L))
                 .thenReturn(StudentDashboardResponse.ApplicationOverview.builder().totalApplications(1).applied(1).build());
         when(dashboardQueryRepository.fetchStudentInterviewStats(100L, now))
@@ -224,10 +234,10 @@ class DashboardServiceTest {
                 .thenReturn(CompanyDashboardResponse.ApplicationStats.builder().totalApplicationsReceived(25).selected(4).build());
         when(dashboardQueryRepository.fetchCompanyInterviewStats(5L, now))
                 .thenReturn(CompanyDashboardResponse.InterviewStats.builder().totalInterviews(12).completedInterviews(8).build());
-        // 5 offers issued total: 1 DRAFT + 4 released (3 ACCEPTED, 1 EXPIRED)
+        // 5 total offer rows: 1 DRAFT + 4 released offers (3 ACCEPTED, 1 EXPIRED)
         when(dashboardQueryRepository.fetchCompanyOfferStats(5L, now))
                 .thenReturn(CompanyDashboardResponse.OfferStats.builder()
-                        .totalOffersIssued(5).draft(1).accepted(3).expired(1).build());
+                        .totalOffers(5).totalOffersIssued(4).draft(1).accepted(3).expired(1).build());
         when(dashboardQueryRepository.countDistinctSelectedCandidatesForCompany(5L)).thenReturn(4L);
 
         CompanyDashboardResponse res = dashboardService.getCompanyDashboard(20L);
@@ -250,5 +260,52 @@ class DashboardServiceTest {
                 .isInstanceOf(ResourceNotFoundException.class);
         assertThatThrownBy(() -> dashboardService.getCompanyDashboard(888L))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void branchAdminDashboard_usesAuthoritativeBranchScopeAndComputesBranchKpis() {
+        LocalDateTime now = LocalDateTime.now(FIXED_CLOCK);
+
+        when(branchAccessService.requireAssignedBranch(77L)).thenReturn(DepartmentBranch.CSAI);
+        when(dashboardQueryRepository.fetchBranchStudentStatisticsWithEligible("CSAI"))
+                .thenReturn(new BranchStudentAggregate(
+                        StudentStatistics.builder()
+                                .totalRegisteredStudents(6)
+                                .verifiedStudents(5)
+                                .pendingVerificationStudents(1)
+                                .rejectedStudents(0)
+                                .placedStudents(2)
+                                .unplacedStudents(3)
+                                .optedOutStudents(1)
+                                .build(),
+                        4L
+                ));
+        when(dashboardQueryRepository.fetchDistinctPlacedStudentPackagesAscendingForBranch("CSAI"))
+                .thenReturn(List.of(new BigDecimal("11.00"), new BigDecimal("19.00")));
+        when(dashboardQueryRepository.countAcceptedOffersForBranch("CSAI")).thenReturn(2L);
+        when(dashboardQueryRepository.fetchBranchDriveStatistics("CSAI", now))
+                .thenReturn(BranchDriveStatistics.builder()
+                        .totalAccessibleDrives(5)
+                        .openDrives(2)
+                        .currentlyOpenDrives(1)
+                        .draftDrives(1)
+                        .closedDrives(1)
+                        .completedDrives(1)
+                        .cancelledDrives(0)
+                        .build());
+
+        BranchAdminDashboardResponse res = dashboardService.getBranchAdminDashboard(77L);
+
+        assertThat(res.getAssignedBranch()).isEqualTo("CSAI");
+        assertThat(res.getAssignedBranchName()).isEqualTo("Computer Science & Artificial Intelligence");
+        assertThat(res.getStudentStatistics().getTotalRegisteredStudents()).isEqualTo(6L);
+        assertThat(res.getPlacementStatistics().getTotalEligibleStudents()).isEqualTo(4L);
+        assertThat(res.getPlacementStatistics().getTotalPlacedStudents()).isEqualTo(2L);
+        assertThat(res.getPlacementStatistics().getPlacementPercentage()).isEqualByComparingTo("50.00");
+        assertThat(res.getPlacementStatistics().getAveragePackage()).isEqualByComparingTo("15.00");
+        assertThat(res.getPlacementStatistics().getHighestPackage()).isEqualByComparingTo("19.00");
+        assertThat(res.getPlacementStatistics().getLowestPackage()).isEqualByComparingTo("11.00");
+        assertThat(res.getDriveStatistics().getTotalAccessibleDrives()).isEqualTo(5L);
+        assertThat(res.getDriveStatistics().getCurrentlyOpenDrives()).isEqualTo(1L);
     }
 }

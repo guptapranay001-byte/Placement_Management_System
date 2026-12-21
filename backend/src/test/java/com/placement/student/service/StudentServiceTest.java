@@ -386,7 +386,7 @@ class StudentServiceTest {
         when(adminScopeResolver.resolveForUser(2L)).thenReturn(itBranchScope);
 
         Pageable validPageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "updatedAt"));
-        when(studentRepository.findAll(any(Specification.class), eq(validPageable)))
+        when(studentRepository.findSummaryPage(any(Specification.class), eq(validPageable)))
                 .thenReturn(new PageImpl<>(List.of(), validPageable, 0));
 
         // SUPER_ADMIN succeeds with null (all 8 branches) and valid Foundation branch
@@ -426,7 +426,7 @@ class StudentServiceTest {
                 1L, null, null, null, null, null, null, null, passwordSort))
                 .isInstanceOf(BadRequestException.class);
 
-        verify(studentRepository, never()).findAll(any(Specification.class), any(Pageable.class));
+        verify(studentRepository, never()).findSummaryPage(any(Specification.class), any(Pageable.class));
     }
 
     @Test

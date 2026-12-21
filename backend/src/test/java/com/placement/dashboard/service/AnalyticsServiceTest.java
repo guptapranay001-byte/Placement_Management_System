@@ -40,8 +40,6 @@ class AnalyticsServiceTest {
     @Test
     void placementAnalytics_computesOverallBranchAndYearPercentages() {
         AnalyticsFilter filter = new AnalyticsFilter(2027, " cse ", null, null, null, null);
-        when(analyticsQueryRepository.fetchStudentPlacementTotals(any()))
-                .thenReturn(new StudentPlacementTotals(10, 8, 6, 2, 2));
         when(analyticsQueryRepository.fetchPlacementGroupedByBranch(any()))
                 .thenReturn(List.of(new GroupedPlacementRow<>("CSE", 10, 8, 6, 2, 2)));
         when(analyticsQueryRepository.fetchPlacementGroupedByGraduationYear(any()))
@@ -81,14 +79,13 @@ class AnalyticsServiceTest {
     @Test
     void packageAnalytics_computesMeanMedianAndBucketsWithEvenAndOddCounts() {
         // Even count: 4 students with max accepted CTC [4.50, 8.00, 12.00, 24.00]
-        when(analyticsQueryRepository.fetchFilteredStudentMaxAcceptedPackages(any()))
+        when(analyticsQueryRepository.fetchFilteredStudentPackageAggregates(any()))
                 .thenReturn(List.of(
-                        new BigDecimal("4.50"),
-                        new BigDecimal("8.00"),
-                        new BigDecimal("12.00"),
-                        new BigDecimal("24.00")
+                        new StudentPackageAggregateRow(new BigDecimal("24.00"), 2L),
+                        new StudentPackageAggregateRow(new BigDecimal("4.50"), 1L),
+                        new StudentPackageAggregateRow(new BigDecimal("12.00"), 2L),
+                        new StudentPackageAggregateRow(new BigDecimal("8.00"), 1L)
                 ));
-        when(analyticsQueryRepository.countFilteredAcceptedOffers(any())).thenReturn(6L);
 
         PackageAnalyticsResponse res = analyticsService.getPackageAnalytics(null);
 
@@ -124,6 +121,27 @@ class AnalyticsServiceTest {
         assertThat(trends.getMonthlyTrends().get(1).getOffersIssued()).isEqualTo(3);
         assertThat(trends.getMonthlyTrends().get(1).getOffersAccepted()).isEqualTo(3);
         assertThat(trends.getMonthlyTrends().get(1).getStudentsPlaced()).isEqualTo(2);
+    }
+
+    @Test
+    void companyAnalytics_usesMatchedApplicationCohortToPreventConversionAbove100Percent() {
+        PageRequest pageable = PageRequest.of(0, 10);
+        when(analyticsQueryRepository.fetchFilteredCompanyPage(any(), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(new CompanyHeaderRow(1L, "Acme")), pageable, 1));
+        // 1 Dec application, 0 Dec-cohort accepted offers, while 3 Nov applicants accepted offers in Dec
+        when(analyticsQueryRepository.fetchCompanyApplicationMetrics(eq(List.of(1L)), any()))
+                .thenReturn(Map.of(1L, new CompanyApplicationAggregateRow(1L, 0L, 0L, 0L)));
+        when(analyticsQueryRepository.fetchCompanyOfferMetrics(eq(List.of(1L)), any()))
+                .thenReturn(Map.of(1L, new CompanyOfferAggregateRow(3L, 3L)));
+
+        PagedResponse<CompanyAnalyticsResponse> page = analyticsService.getCompanyAnalytics(
+                new AnalyticsFilter(null, null, null, null, LocalDateTime.of(2026, 12, 1, 0, 0), LocalDateTime.of(2026, 12, 31, 23, 59)),
+                pageable
+        );
+
+        CompanyAnalyticsResponse row = page.getContent().getFirst();
+        assertThat(row.getOffersAccepted()).isEqualTo(3L);
+        assertThat(row.getHiringConversionRate()).isEqualByComparingTo("0.00");
     }
 
     @Test

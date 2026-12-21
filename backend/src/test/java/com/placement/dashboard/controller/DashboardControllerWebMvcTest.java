@@ -60,6 +60,8 @@ class DashboardControllerWebMvcTest {
     void endpoints_requireAuthentication() throws Exception {
         mockMvc.perform(get("/api/v1/dashboard/admin"))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/dashboard/branch-admin"))
+                .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/analytics/placement"))
                 .andExpect(status().isUnauthorized());
     }
@@ -67,12 +69,18 @@ class DashboardControllerWebMvcTest {
     @Test
     void dashboardEndpoints_enforceRoleIsolationStrictly() throws Exception {
         mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(2L, "branch.cse@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
         mockBearerAuth(20L, "hr@acme.com", UserRole.COMPANY, "company-token");
 
         when(dashboardService.getAdminDashboard())
                 .thenReturn(AdminDashboardResponse.builder()
                         .studentStatistics(AdminDashboardResponse.StudentStatistics.builder().totalRegisteredStudents(5).build())
+                        .build());
+        when(dashboardService.getBranchAdminDashboard(2L))
+                .thenReturn(BranchAdminDashboardResponse.builder()
+                        .assignedBranch("CSE")
+                        .assignedBranchName("Computer Science & Engineering")
                         .build());
         when(dashboardService.getStudentDashboard(10L))
                 .thenReturn(StudentDashboardResponse.builder()
@@ -94,6 +102,11 @@ class DashboardControllerWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.studentStatistics.totalRegisteredStudents").value(5));
 
+        mockMvc.perform(get("/api/v1/dashboard/branch-admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.assignedBranch").value("CSE"));
+
         mockMvc.perform(get("/api/v1/dashboard/student")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
                 .andExpect(status().isOk())
@@ -106,9 +119,21 @@ class DashboardControllerWebMvcTest {
 
         // Cross-role requests return 403
         mockMvc.perform(get("/api/v1/dashboard/admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/dashboard/admin")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/v1/dashboard/admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/dashboard/branch-admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/dashboard/branch-admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/dashboard/branch-admin")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/v1/dashboard/student")
@@ -122,6 +147,7 @@ class DashboardControllerWebMvcTest {
     @Test
     void analyticsEndpoints_areAdminOnlyAndBindFilters() throws Exception {
         mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(2L, "branch.cse@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
         mockBearerAuth(20L, "hr@acme.com", UserRole.COMPANY, "company-token");
 
@@ -143,6 +169,9 @@ class DashboardControllerWebMvcTest {
                 "/api/v1/analytics/recruitment-trends",
                 "/api/v1/analytics/applications"
         )) {
+            mockMvc.perform(get(path)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                    .andExpect(status().isForbidden());
             mockMvc.perform(get(path)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
                     .andExpect(status().isForbidden());

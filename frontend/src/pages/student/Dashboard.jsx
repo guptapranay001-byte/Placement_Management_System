@@ -219,7 +219,17 @@ export default function Dashboard() {
           subtitle={
             profileMissing
               ? 'No interviews yet'
-              : `${interviews?.totalInterviews ?? 0} total · ${interviews?.completedInterviews ?? 0} completed`
+              : `${interviews?.totalInterviews ?? 0} total · ${
+                  interviews?.completedInterviews ?? 0
+                } completed${
+                  (interviews?.overdueInterviews ?? 0) > 0
+                    ? ` · ${interviews.overdueInterviews} overdue`
+                    : ''
+                }${
+                  (interviews?.noShowInterviews ?? 0) > 0
+                    ? ` · ${interviews.noShowInterviews} no-show`
+                    : ''
+                }`
           }
           icon={Calendar}
           accent="purple"
@@ -230,7 +240,11 @@ export default function Dashboard() {
           subtitle={
             profileMissing
               ? 'No offers yet'
-              : `${offers?.acceptedOffers ?? 0} accepted · ${offers?.totalReceivedOffers ?? 0} total`
+              : `${offers?.acceptedOffers ?? 0} accepted · ${
+                  offers?.rejectedOffers ?? 0
+                } rejected · ${offers?.expiredOffers ?? 0} expired · ${
+                  offers?.withdrawnOffers ?? 0
+                } withdrawn (${offers?.totalReceivedOffers ?? 0} total)`
           }
           icon={Award}
           accent="emerald"

@@ -187,8 +187,7 @@ public class StudentService {
         Specification<Student> spec = StudentSpecifications.filterBy(
                 effectiveBranch, graduationYear, minCgpa, maxBacklogs, verificationStatus, placementStatus, search
         );
-        Page<StudentSummaryResponse> page = studentRepository.findAll(spec, pageable)
-                .map(studentMapper::toSummaryResponse);
+        Page<StudentSummaryResponse> page = studentRepository.findSummaryPage(spec, pageable);
         return PagedResponse.from(page);
     }
 

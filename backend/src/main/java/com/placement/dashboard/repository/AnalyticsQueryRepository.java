@@ -21,6 +21,8 @@ import org.springframework.stereotype.Repository;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.*;
 
 /**
@@ -36,25 +38,7 @@ public class AnalyticsQueryRepository {
     // --- Placement Analytics ---
 
     public StudentPlacementTotals fetchStudentPlacementTotals(AnalyticsFilter filter) {
-        StringBuilder jpql = new StringBuilder("""
-                select
-                    count(s.id),
-                    count(case when (s.verificationStatus = :verified and s.placementStatus <> :optedOut)
-                                 or s.placementStatus = :placed then 1 end),
-                    count(case when s.placementStatus = :placed then 1 end),
-                    count(case when s.placementStatus = :unplaced then 1 end),
-                    count(case when s.placementStatus = :optedOut then 1 end)
-                from Student s
-                where 1=1
-                """);
-        Map<String, Object> params = new LinkedHashMap<>();
-        params.put("verified", VerificationStatus.VERIFIED);
-        params.put("placed", PlacementStatus.PLACED);
-        params.put("unplaced", PlacementStatus.UNPLACED);
-        params.put("optedOut", PlacementStatus.OPTED_OUT);
-        appendStudentCohortPredicates(jpql, params, filter, "s", true);
-
-        Tuple t = executeTupleQuery(jpql.toString(), params).getFirst();
+        Tuple t = executePlacementAggregateQuery(null, null, filter).getFirst();
         return new StudentPlacementTotals(
                 toLong(t.get(0)),
                 toLong(t.get(1)),
@@ -65,27 +49,8 @@ public class AnalyticsQueryRepository {
     }
 
     public List<GroupedPlacementRow<String>> fetchPlacementGroupedByBranch(AnalyticsFilter filter) {
-        StringBuilder jpql = new StringBuilder("""
-                select
-                    s.branch,
-                    count(s.id),
-                    count(case when (s.verificationStatus = :verified and s.placementStatus <> :optedOut)
-                                 or s.placementStatus = :placed then 1 end),
-                    count(case when s.placementStatus = :placed then 1 end),
-                    count(case when s.placementStatus = :unplaced then 1 end),
-                    count(case when s.placementStatus = :optedOut then 1 end)
-                from Student s
-                where 1=1
-                """);
-        Map<String, Object> params = new LinkedHashMap<>();
-        params.put("verified", VerificationStatus.VERIFIED);
-        params.put("placed", PlacementStatus.PLACED);
-        params.put("unplaced", PlacementStatus.UNPLACED);
-        params.put("optedOut", PlacementStatus.OPTED_OUT);
-        appendStudentCohortPredicates(jpql, params, filter, "s", true);
-        jpql.append(" group by s.branch order by s.branch asc");
-
-        return executeTupleQuery(jpql.toString(), params).stream()
+        return executePlacementAggregateQuery("s.branch", " group by s.branch order by s.branch asc", filter)
+                .stream()
                 .map(t -> new GroupedPlacementRow<>(
                         t.get(0, String.class),
                         toLong(t.get(1)),
@@ -98,27 +63,8 @@ public class AnalyticsQueryRepository {
     }
 
     public List<GroupedPlacementRow<Integer>> fetchPlacementGroupedByGraduationYear(AnalyticsFilter filter) {
-        StringBuilder jpql = new StringBuilder("""
-                select
-                    s.graduationYear,
-                    count(s.id),
-                    count(case when (s.verificationStatus = :verified and s.placementStatus <> :optedOut)
-                                 or s.placementStatus = :placed then 1 end),
-                    count(case when s.placementStatus = :placed then 1 end),
-                    count(case when s.placementStatus = :unplaced then 1 end),
-                    count(case when s.placementStatus = :optedOut then 1 end)
-                from Student s
-                where 1=1
-                """);
-        Map<String, Object> params = new LinkedHashMap<>();
-        params.put("verified", VerificationStatus.VERIFIED);
-        params.put("placed", PlacementStatus.PLACED);
-        params.put("unplaced", PlacementStatus.UNPLACED);
-        params.put("optedOut", PlacementStatus.OPTED_OUT);
-        appendStudentCohortPredicates(jpql, params, filter, "s", true);
-        jpql.append(" group by s.graduationYear order by s.graduationYear asc");
-
-        return executeTupleQuery(jpql.toString(), params).stream()
+        return executePlacementAggregateQuery("s.graduationYear", " group by s.graduationYear order by s.graduationYear asc", filter)
+                .stream()
                 .map(t -> new GroupedPlacementRow<>(
                         t.get(0, Integer.class),
                         toLong(t.get(1)),
@@ -128,6 +74,104 @@ public class AnalyticsQueryRepository {
                         toLong(t.get(5))
                 ))
                 .toList();
+    }
+
+    private List<Tuple> executePlacementAggregateQuery(
+            String groupFieldExpression,
+            String groupAndOrderClause,
+            AnalyticsFilter filter
+    ) {
+        boolean hasCompanyOrDrive = filter.companyId() != null || filter.driveId() != null;
+        boolean hasDateFilter = filter.dateFrom() != null || filter.dateTo() != null;
+        boolean activityScoped = hasCompanyOrDrive || hasDateFilter;
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("verified", VerificationStatus.VERIFIED);
+        params.put("optedOut", PlacementStatus.OPTED_OUT);
+
+        String placedCondition;
+        String optedOutCondition;
+        String unplacedCondition;
+
+        if (!activityScoped) {
+            params.put("placed", PlacementStatus.PLACED);
+            params.put("unplaced", PlacementStatus.UNPLACED);
+            placedCondition = "s.placementStatus = :placed";
+            optedOutCondition = "s.placementStatus = :optedOut";
+            unplacedCondition = "s.placementStatus = :unplaced";
+        } else {
+            params.put("acceptedOffer", OfferStatus.ACCEPTED);
+            StringBuilder placedExists = new StringBuilder("""
+                    exists (
+                        select 1
+                        from Offer oPlaced
+                        join oPlaced.application aPlaced
+                        join aPlaced.drive dPlaced
+                        where aPlaced.student.id = s.id
+                          and oPlaced.status = :acceptedOffer
+                    """);
+            appendDriveCompanyPredicates(placedExists, params, filter, "dPlaced");
+            appendFallbackDateRangePredicates(placedExists, params, filter, "oPlaced.respondedAt", "oPlaced.updatedAt");
+            placedExists.append(")");
+            placedCondition = placedExists.toString();
+            optedOutCondition = "(not (" + placedCondition + ") and s.placementStatus = :optedOut)";
+            unplacedCondition = "(not (" + placedCondition + ") and s.placementStatus <> :optedOut)";
+        }
+
+        StringBuilder jpql = new StringBuilder("select ");
+        if (groupFieldExpression != null) {
+            jpql.append(groupFieldExpression).append(", ");
+        }
+        jpql.append("count(s.id), ")
+                .append("count(case when (s.verificationStatus = :verified and s.placementStatus <> :optedOut) or (")
+                .append(placedCondition).append(") then 1 end), ")
+                .append("count(case when ").append(placedCondition).append(" then 1 end), ")
+                .append("count(case when ").append(unplacedCondition).append(" then 1 end), ")
+                .append("count(case when ").append(optedOutCondition).append(" then 1 end) ")
+                .append("from Student s where 1=1 ");
+
+        appendStudentCohortPredicates(jpql, params, filter, "s", false);
+
+        if (activityScoped) {
+            jpql.append("""
+                     and exists (
+                        select 1
+                        from Application aAct
+                        join aAct.drive dAct
+                        left join Offer oAct on oAct.application.id = aAct.id
+                        where aAct.student.id = s.id
+                    """);
+            appendDriveCompanyPredicates(jpql, params, filter, "dAct");
+            if (hasDateFilter) {
+                boolean hasFrom = filter.dateFrom() != null;
+                boolean hasTo = filter.dateTo() != null;
+                if (hasFrom) {
+                    params.put("dateFrom", filter.dateFrom());
+                }
+                if (hasTo) {
+                    params.put("dateTo", filter.dateTo());
+                }
+                params.put("cancelledInterview", InterviewStatus.CANCELLED);
+                params.put("draftOffer", OfferStatus.DRAFT);
+
+                jpql.append(" and ((");
+                appendRangeBounds(jpql, "aAct.appliedAt", hasFrom, hasTo);
+                jpql.append(") or exists (select 1 from Interview iAct where iAct.application.id = aAct.id and iAct.status <> :cancelledInterview and ");
+                appendRangeBounds(jpql, "iAct.scheduledAt", hasFrom, hasTo);
+                jpql.append(") or (oAct.id is not null and oAct.status <> :draftOffer and ((");
+                appendFallbackDateRangeCondition(jpql, "oAct.offerReleaseDate", "oAct.createdAt", hasFrom, hasTo);
+                jpql.append(") or (");
+                appendFallbackDateRangeCondition(jpql, "oAct.respondedAt", "oAct.updatedAt", hasFrom, hasTo);
+                jpql.append("))))");
+            }
+            jpql.append(") ");
+        }
+
+        if (groupAndOrderClause != null) {
+            jpql.append(groupAndOrderClause);
+        }
+
+        return executeTupleQuery(jpql.toString(), params);
     }
 
     // --- Company Analytics ---
@@ -174,23 +218,34 @@ public class AnalyticsQueryRepository {
         if (companyIds.isEmpty()) {
             return Map.of();
         }
+        boolean joinStudent = needsStudentJoin(filter);
         StringBuilder jpql = new StringBuilder("""
                 select
                     c.id,
                     count(a.id),
                     count(case when a.status = :shortlisted then 1 end),
-                    count(case when a.status = :selected then 1 end)
+                    count(case when a.status = :selected then 1 end),
+                    count(case when exists (
+                        select 1 from Offer oCohort
+                        where oCohort.application.id = a.id
+                          and oCohort.status = :accepted
+                    ) then 1 end)
                 from Application a
                 join a.drive d
                 join d.company c
-                join a.student s
-                where c.id in :companyIds
                 """);
+        if (joinStudent) {
+            jpql.append(" join a.student s ");
+        }
+        jpql.append(" where c.id in :companyIds ");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("companyIds", companyIds);
         params.put("shortlisted", ApplicationStatus.SHORTLISTED);
         params.put("selected", ApplicationStatus.SELECTED);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
+        params.put("accepted", OfferStatus.ACCEPTED);
+        if (joinStudent) {
+            appendStudentCohortPredicates(jpql, params, filter, "s", false);
+        }
         if (filter.driveId() != null) {
             jpql.append(" and d.id = :driveId ");
             params.put("driveId", filter.driveId());
@@ -204,7 +259,8 @@ public class AnalyticsQueryRepository {
             map.put(id, new CompanyApplicationAggregateRow(
                     toLong(t.get(1)),
                     toLong(t.get(2)),
-                    toLong(t.get(3))
+                    toLong(t.get(3)),
+                    toLong(t.get(4))
             ));
         }
         return map;
@@ -217,28 +273,75 @@ public class AnalyticsQueryRepository {
         if (companyIds.isEmpty()) {
             return Map.of();
         }
-        StringBuilder jpql = new StringBuilder("""
-                select
-                    c.id,
-                    count(case when o.status <> :draft then 1 end),
-                    count(case when o.status = :accepted then 1 end)
-                from Offer o
-                join o.application a
-                join a.drive d
-                join d.company c
-                join a.student s
-                where c.id in :companyIds
-                """);
+        boolean joinStudent = needsStudentJoin(filter);
+        boolean hasDateFilter = filter.dateFrom() != null || filter.dateTo() != null;
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("companyIds", companyIds);
         params.put("draft", OfferStatus.DRAFT);
         params.put("accepted", OfferStatus.ACCEPTED);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        if (filter.driveId() != null) {
-            jpql.append(" and d.id = :driveId ");
-            params.put("driveId", filter.driveId());
+
+        StringBuilder jpql = new StringBuilder();
+        if (!hasDateFilter) {
+            jpql.append("""
+                    select
+                        c.id,
+                        count(case when o.status <> :draft then 1 end),
+                        count(case when o.status = :accepted then 1 end)
+                    from Offer o
+                    join o.application a
+                    join a.drive d
+                    join d.company c
+                    """);
+            if (joinStudent) {
+                jpql.append(" join a.student s ");
+            }
+            jpql.append(" where c.id in :companyIds ");
+            if (joinStudent) {
+                appendStudentCohortPredicates(jpql, params, filter, "s", false);
+            }
+            if (filter.driveId() != null) {
+                jpql.append(" and d.id = :driveId ");
+                params.put("driveId", filter.driveId());
+            }
+        } else {
+            boolean hasFrom = filter.dateFrom() != null;
+            boolean hasTo = filter.dateTo() != null;
+            if (hasFrom) {
+                params.put("dateFrom", filter.dateFrom());
+            }
+            if (hasTo) {
+                params.put("dateTo", filter.dateTo());
+            }
+
+            StringBuilder releaseCond = new StringBuilder();
+            appendFallbackDateRangeCondition(releaseCond, "o.offerReleaseDate", "o.createdAt", hasFrom, hasTo);
+
+            StringBuilder respondedCond = new StringBuilder();
+            appendFallbackDateRangeCondition(respondedCond, "o.respondedAt", "o.updatedAt", hasFrom, hasTo);
+
+            jpql.append("select c.id, ")
+                    .append("count(case when o.status <> :draft and (").append(releaseCond).append(") then 1 end), ")
+                    .append("count(case when o.status = :accepted and (").append(respondedCond).append(") then 1 end) ")
+                    .append("""
+                            from Offer o
+                            join o.application a
+                            join a.drive d
+                            join d.company c
+                            """);
+            if (joinStudent) {
+                jpql.append(" join a.student s ");
+            }
+            jpql.append(" where c.id in :companyIds ");
+            if (joinStudent) {
+                appendStudentCohortPredicates(jpql, params, filter, "s", false);
+            }
+            if (filter.driveId() != null) {
+                jpql.append(" and d.id = :driveId ");
+                params.put("driveId", filter.driveId());
+            }
+            jpql.append(" and ((o.status <> :draft and (").append(releaseCond)
+                    .append(")) or (o.status = :accepted and (").append(respondedCond).append("))) ");
         }
-        appendFallbackDateRangePredicates(jpql, params, filter, "o.offerReleaseDate", "o.createdAt");
         jpql.append(" group by c.id");
 
         Map<Long, CompanyOfferAggregateRow> map = new LinkedHashMap<>();
@@ -254,117 +357,143 @@ public class AnalyticsQueryRepository {
 
     // --- Package Analytics ---
 
-    public List<BigDecimal> fetchFilteredStudentMaxAcceptedPackages(AnalyticsFilter filter) {
+    public List<StudentPackageAggregateRow> fetchFilteredStudentPackageAggregates(AnalyticsFilter filter) {
+        boolean joinStudent = needsStudentJoin(filter);
+        boolean joinDrive = needsCompanyDriveJoin(filter);
         StringBuilder jpql = new StringBuilder("""
-                select max(o.ctcLpa)
+                select max(o.ctcLpa), count(o.id)
                 from Offer o
                 join o.application a
-                join a.student s
-                join a.drive d
-                where o.status = :accepted
-                  and o.ctcLpa is not null
                 """);
+        if (joinStudent) {
+            jpql.append(" join a.student s ");
+        }
+        if (joinDrive) {
+            jpql.append(" join a.drive d ");
+        }
+        jpql.append(" where o.status = :accepted ");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("accepted", OfferStatus.ACCEPTED);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        appendDriveCompanyPredicates(jpql, params, filter, "d");
+        if (joinStudent) {
+            appendStudentCohortPredicates(jpql, params, filter, "s", false);
+        }
+        appendDriveCompanyPredicates(jpql, params, filter, joinDrive ? "d" : "a.drive");
         appendFallbackDateRangePredicates(jpql, params, filter, "o.respondedAt", "o.updatedAt");
-        jpql.append(" group by s.id order by max(o.ctcLpa) asc");
+        jpql.append(" group by a.student.id");
 
-        TypedQuery<BigDecimal> query = entityManager.createQuery(jpql.toString(), BigDecimal.class);
-        params.forEach(query::setParameter);
-        return query.getResultList();
+        return executeTupleQuery(jpql.toString(), params).stream()
+                .map(t -> new StudentPackageAggregateRow(t.get(0, BigDecimal.class), toLong(t.get(1))))
+                .toList();
+    }
+
+    public List<BigDecimal> fetchFilteredStudentMaxAcceptedPackages(AnalyticsFilter filter) {
+        return fetchFilteredStudentPackageAggregates(filter).stream()
+                .map(StudentPackageAggregateRow::maxCtcLpa)
+                .filter(Objects::nonNull)
+                .sorted()
+                .toList();
     }
 
     public long countFilteredAcceptedOffers(AnalyticsFilter filter) {
-        StringBuilder jpql = new StringBuilder("""
-                select count(o.id)
-                from Offer o
-                join o.application a
-                join a.student s
-                join a.drive d
-                where o.status = :accepted
-                """);
-        Map<String, Object> params = new LinkedHashMap<>();
-        params.put("accepted", OfferStatus.ACCEPTED);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        appendDriveCompanyPredicates(jpql, params, filter, "d");
-        appendFallbackDateRangePredicates(jpql, params, filter, "o.respondedAt", "o.updatedAt");
-
-        TypedQuery<Long> query = entityManager.createQuery(jpql.toString(), Long.class);
-        params.forEach(query::setParameter);
-        Long res = query.getSingleResult();
-        return res != null ? res : 0L;
+        return fetchFilteredStudentPackageAggregates(filter).stream()
+                .mapToLong(StudentPackageAggregateRow::acceptedOffersCount)
+                .sum();
     }
 
     // --- Recruitment Trend Analytics (Monthly) ---
 
     public List<MonthlyCountRow> fetchMonthlyApplications(AnalyticsFilter filter) {
+        boolean joinStudent = needsStudentJoin(filter);
+        boolean joinDrive = needsCompanyDriveJoin(filter);
         StringBuilder jpql = new StringBuilder("""
                 select year(a.appliedAt), month(a.appliedAt), count(a.id)
                 from Application a
-                join a.student s
-                join a.drive d
-                where 1=1
                 """);
+        if (joinStudent) {
+            jpql.append(" join a.student s ");
+        }
+        if (joinDrive) {
+            jpql.append(" join a.drive d ");
+        }
+        jpql.append(" where a.appliedAt is not null ");
         Map<String, Object> params = new LinkedHashMap<>();
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        appendDriveCompanyPredicates(jpql, params, filter, "d");
+        if (joinStudent) {
+            appendStudentCohortPredicates(jpql, params, filter, "s", false);
+        }
+        appendDriveCompanyPredicates(jpql, params, filter, joinDrive ? "d" : "a.drive");
         appendDateRangePredicates(jpql, params, filter, "a.appliedAt");
         jpql.append(" group by year(a.appliedAt), month(a.appliedAt) order by year(a.appliedAt) asc, month(a.appliedAt) asc");
 
         return executeTupleQuery(jpql.toString(), params).stream()
-                .map(t -> new MonthlyCountRow(
-                        t.get(0, Number.class).intValue(),
-                        t.get(1, Number.class).intValue(),
-                        toLong(t.get(2)),
-                        0L
-                ))
+                .map(t -> toMonthlyCountRow(t.get(0, Number.class), t.get(1, Number.class), toLong(t.get(2)), 0L))
+                .filter(Objects::nonNull)
                 .toList();
     }
 
     public List<MonthlyCountRow> fetchMonthlyCompletedInterviews(AnalyticsFilter filter) {
+        boolean joinStudent = needsStudentJoin(filter);
+        boolean joinDrive = needsCompanyDriveJoin(filter);
+        boolean joinApp = joinStudent || joinDrive || filter.driveId() != null;
         StringBuilder jpql = new StringBuilder("""
                 select year(i.scheduledAt), month(i.scheduledAt), count(i.id)
                 from Interview i
-                join i.application a
-                join a.student s
-                join a.drive d
-                where i.status = :completed
                 """);
+        if (joinApp) {
+            jpql.append(" join i.application a ");
+            if (joinStudent) {
+                jpql.append(" join a.student s ");
+            }
+            if (joinDrive) {
+                jpql.append(" join a.drive d ");
+            }
+        }
+        jpql.append(" where i.status = :completed and i.scheduledAt is not null ");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("completed", InterviewStatus.COMPLETED);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        appendDriveCompanyPredicates(jpql, params, filter, "d");
+        if (joinApp) {
+            if (joinStudent) {
+                appendStudentCohortPredicates(jpql, params, filter, "s", false);
+            }
+            appendDriveCompanyPredicates(jpql, params, filter, joinDrive ? "d" : "a.drive");
+        }
         appendDateRangePredicates(jpql, params, filter, "i.scheduledAt");
         jpql.append(" group by year(i.scheduledAt), month(i.scheduledAt) order by year(i.scheduledAt) asc, month(i.scheduledAt) asc");
 
         return executeTupleQuery(jpql.toString(), params).stream()
-                .map(t -> new MonthlyCountRow(
-                        t.get(0, Number.class).intValue(),
-                        t.get(1, Number.class).intValue(),
-                        toLong(t.get(2)),
-                        0L
-                ))
+                .map(t -> toMonthlyCountRow(t.get(0, Number.class), t.get(1, Number.class), toLong(t.get(2)), 0L))
+                .filter(Objects::nonNull)
                 .toList();
     }
 
     public List<MonthlyCountRow> fetchMonthlyOffersIssued(AnalyticsFilter filter) {
+        boolean joinStudent = needsStudentJoin(filter);
+        boolean joinDrive = needsCompanyDriveJoin(filter);
+        boolean joinApp = joinStudent || joinDrive || filter.driveId() != null;
         StringBuilder jpql = new StringBuilder("""
                 select
                     year(coalesce(o.offerReleaseDate, o.createdAt)),
                     month(coalesce(o.offerReleaseDate, o.createdAt)),
                     count(o.id)
                 from Offer o
-                join o.application a
-                join a.student s
-                join a.drive d
-                where o.status <> :draft
                 """);
+        if (joinApp) {
+            jpql.append(" join o.application a ");
+            if (joinStudent) {
+                jpql.append(" join a.student s ");
+            }
+            if (joinDrive) {
+                jpql.append(" join a.drive d ");
+            }
+        }
+        jpql.append(" where o.status <> :draft and coalesce(o.offerReleaseDate, o.createdAt) is not null ");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("draft", OfferStatus.DRAFT);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        appendDriveCompanyPredicates(jpql, params, filter, "d");
+        if (joinApp) {
+            if (joinStudent) {
+                appendStudentCohortPredicates(jpql, params, filter, "s", false);
+            }
+            appendDriveCompanyPredicates(jpql, params, filter, joinDrive ? "d" : "a.drive");
+        }
         appendFallbackDateRangePredicates(jpql, params, filter, "o.offerReleaseDate", "o.createdAt");
         jpql.append("""
                  group by year(coalesce(o.offerReleaseDate, o.createdAt)), month(coalesce(o.offerReleaseDate, o.createdAt))
@@ -372,44 +501,97 @@ public class AnalyticsQueryRepository {
                 """);
 
         return executeTupleQuery(jpql.toString(), params).stream()
-                .map(t -> new MonthlyCountRow(
-                        t.get(0, Number.class).intValue(),
-                        t.get(1, Number.class).intValue(),
-                        toLong(t.get(2)),
-                        0L
-                ))
+                .map(t -> toMonthlyCountRow(t.get(0, Number.class), t.get(1, Number.class), toLong(t.get(2)), 0L))
+                .filter(Objects::nonNull)
                 .toList();
     }
 
     public List<MonthlyCountRow> fetchMonthlyOffersAcceptedAndStudentsPlaced(AnalyticsFilter filter) {
-        StringBuilder jpql = new StringBuilder("""
+        boolean joinStudent = needsStudentJoin(filter);
+        boolean joinDrive = needsCompanyDriveJoin(filter);
+        boolean joinApp = joinStudent || joinDrive || filter.driveId() != null;
+
+        StringBuilder offersJpql = new StringBuilder("""
                 select
                     year(coalesce(o.respondedAt, o.updatedAt)),
                     month(coalesce(o.respondedAt, o.updatedAt)),
-                    count(o.id),
-                    count(distinct s.id)
+                    count(o.id)
                 from Offer o
-                join o.application a
-                join a.student s
-                join a.drive d
-                where o.status = :accepted
                 """);
+        if (joinApp) {
+            offersJpql.append(" join o.application a ");
+            if (joinStudent) {
+                offersJpql.append(" join a.student s ");
+            }
+            if (joinDrive) {
+                offersJpql.append(" join a.drive d ");
+            }
+        }
+        offersJpql.append(" where o.status = :accepted and coalesce(o.respondedAt, o.updatedAt) is not null ");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("accepted", OfferStatus.ACCEPTED);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        appendDriveCompanyPredicates(jpql, params, filter, "d");
-        appendFallbackDateRangePredicates(jpql, params, filter, "o.respondedAt", "o.updatedAt");
-        jpql.append("""
+        if (joinApp) {
+            if (joinStudent) {
+                appendStudentCohortPredicates(offersJpql, params, filter, "s", false);
+            }
+            appendDriveCompanyPredicates(offersJpql, params, filter, joinDrive ? "d" : "a.drive");
+        }
+        appendFallbackDateRangePredicates(offersJpql, params, filter, "o.respondedAt", "o.updatedAt");
+        offersJpql.append("""
                  group by year(coalesce(o.respondedAt, o.updatedAt)), month(coalesce(o.respondedAt, o.updatedAt))
                  order by year(coalesce(o.respondedAt, o.updatedAt)) asc, month(coalesce(o.respondedAt, o.updatedAt)) asc
                 """);
 
-        return executeTupleQuery(jpql.toString(), params).stream()
-                .map(t -> new MonthlyCountRow(
-                        t.get(0, Number.class).intValue(),
-                        t.get(1, Number.class).intValue(),
-                        toLong(t.get(2)),
-                        toLong(t.get(3))
+        Map<YearMonth, Long> offersAcceptedByMonth = new TreeMap<>();
+        for (Tuple t : executeTupleQuery(offersJpql.toString(), params)) {
+            MonthlyCountRow row = toMonthlyCountRow(t.get(0, Number.class), t.get(1, Number.class), toLong(t.get(2)), 0L);
+            if (row != null) {
+                offersAcceptedByMonth.put(YearMonth.of(row.year(), row.month()), row.primaryCount());
+            }
+        }
+
+        // Count each student once in the month of their earliest accepted offer within the filtered scope.
+        StringBuilder firstPlacedJpql = new StringBuilder("""
+                select min(coalesce(o.respondedAt, o.updatedAt))
+                from Offer o
+                join o.application a
+                """);
+        if (joinStudent) {
+            firstPlacedJpql.append(" join a.student s ");
+        }
+        if (joinDrive) {
+            firstPlacedJpql.append(" join a.drive d ");
+        }
+        firstPlacedJpql.append(" where o.status = :accepted and coalesce(o.respondedAt, o.updatedAt) is not null ");
+        Map<String, Object> studentParams = new LinkedHashMap<>();
+        studentParams.put("accepted", OfferStatus.ACCEPTED);
+        if (joinStudent) {
+            appendStudentCohortPredicates(firstPlacedJpql, studentParams, filter, "s", false);
+        }
+        appendDriveCompanyPredicates(firstPlacedJpql, studentParams, filter, joinDrive ? "d" : "a.drive");
+        appendFallbackDateRangePredicates(firstPlacedJpql, studentParams, filter, "o.respondedAt", "o.updatedAt");
+        firstPlacedJpql.append(" group by a.student.id");
+
+        TypedQuery<LocalDateTime> studentQuery = entityManager.createQuery(firstPlacedJpql.toString(), LocalDateTime.class);
+        studentParams.forEach(studentQuery::setParameter);
+
+        Map<YearMonth, Long> studentsPlacedByMonth = new TreeMap<>();
+        for (LocalDateTime firstAcceptedAt : studentQuery.getResultList()) {
+            if (firstAcceptedAt != null) {
+                YearMonth ym = YearMonth.from(firstAcceptedAt);
+                studentsPlacedByMonth.merge(ym, 1L, Long::sum);
+            }
+        }
+
+        Set<YearMonth> allMonths = new TreeSet<>(offersAcceptedByMonth.keySet());
+        allMonths.addAll(studentsPlacedByMonth.keySet());
+
+        return allMonths.stream()
+                .map(ym -> new MonthlyCountRow(
+                        ym.getYear(),
+                        ym.getMonthValue(),
+                        offersAcceptedByMonth.getOrDefault(ym, 0L),
+                        studentsPlacedByMonth.getOrDefault(ym, 0L)
                 ))
                 .toList();
     }
@@ -417,6 +599,8 @@ public class AnalyticsQueryRepository {
     // --- Application Analytics ---
 
     public ApplicationTotals fetchFilteredApplicationTotals(AnalyticsFilter filter) {
+        boolean joinStudent = needsStudentJoin(filter);
+        boolean joinDrive = needsCompanyDriveJoin(filter);
         StringBuilder jpql = new StringBuilder("""
                 select
                     count(a.id),
@@ -427,10 +611,14 @@ public class AnalyticsQueryRepository {
                     count(case when a.status = :selected then 1 end),
                     count(case when a.status = :withdrawn then 1 end)
                 from Application a
-                join a.student s
-                join a.drive d
-                where 1=1
                 """);
+        if (joinStudent) {
+            jpql.append(" join a.student s ");
+        }
+        if (joinDrive) {
+            jpql.append(" join a.drive d ");
+        }
+        jpql.append(" where 1=1 ");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("applied", ApplicationStatus.APPLIED);
         params.put("underReview", ApplicationStatus.UNDER_REVIEW);
@@ -438,8 +626,10 @@ public class AnalyticsQueryRepository {
         params.put("rejected", ApplicationStatus.REJECTED);
         params.put("selected", ApplicationStatus.SELECTED);
         params.put("withdrawn", ApplicationStatus.WITHDRAWN);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        appendDriveCompanyPredicates(jpql, params, filter, "d");
+        if (joinStudent) {
+            appendStudentCohortPredicates(jpql, params, filter, "s", false);
+        }
+        appendDriveCompanyPredicates(jpql, params, filter, joinDrive ? "d" : "a.drive");
         appendDateRangePredicates(jpql, params, filter, "a.appliedAt");
 
         Tuple t = executeTupleQuery(jpql.toString(), params).getFirst();
@@ -455,6 +645,7 @@ public class AnalyticsQueryRepository {
     }
 
     public List<BranchBreakdown> fetchApplicationBreakdownByBranch(AnalyticsFilter filter) {
+        boolean joinDrive = needsCompanyDriveJoin(filter);
         StringBuilder jpql = new StringBuilder("""
                 select
                     s.branch,
@@ -465,16 +656,18 @@ public class AnalyticsQueryRepository {
                     count(case when a.status = :withdrawn then 1 end)
                 from Application a
                 join a.student s
-                join a.drive d
-                where 1=1
                 """);
+        if (joinDrive) {
+            jpql.append(" join a.drive d ");
+        }
+        jpql.append(" where 1=1 ");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("shortlisted", ApplicationStatus.SHORTLISTED);
         params.put("selected", ApplicationStatus.SELECTED);
         params.put("rejected", ApplicationStatus.REJECTED);
         params.put("withdrawn", ApplicationStatus.WITHDRAWN);
         appendStudentCohortPredicates(jpql, params, filter, "s", false);
-        appendDriveCompanyPredicates(jpql, params, filter, "d");
+        appendDriveCompanyPredicates(jpql, params, filter, joinDrive ? "d" : "a.drive");
         appendDateRangePredicates(jpql, params, filter, "a.appliedAt");
         jpql.append(" group by s.branch order by s.branch asc");
 
@@ -491,6 +684,7 @@ public class AnalyticsQueryRepository {
     }
 
     public List<CompanyBreakdown> fetchApplicationBreakdownByCompany(AnalyticsFilter filter) {
+        boolean joinStudent = needsStudentJoin(filter);
         StringBuilder jpql = new StringBuilder("""
                 select
                     c.id,
@@ -501,17 +695,21 @@ public class AnalyticsQueryRepository {
                     count(case when a.status = :rejected then 1 end),
                     count(case when a.status = :withdrawn then 1 end)
                 from Application a
-                join a.student s
                 join a.drive d
                 join d.company c
-                where 1=1
                 """);
+        if (joinStudent) {
+            jpql.append(" join a.student s ");
+        }
+        jpql.append(" where 1=1 ");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("shortlisted", ApplicationStatus.SHORTLISTED);
         params.put("selected", ApplicationStatus.SELECTED);
         params.put("rejected", ApplicationStatus.REJECTED);
         params.put("withdrawn", ApplicationStatus.WITHDRAWN);
-        appendStudentCohortPredicates(jpql, params, filter, "s", false);
+        if (joinStudent) {
+            appendStudentCohortPredicates(jpql, params, filter, "s", false);
+        }
         appendDriveCompanyPredicates(jpql, params, filter, "d");
         appendDateRangePredicates(jpql, params, filter, "a.appliedAt");
         jpql.append(" group by c.id, c.companyName order by count(a.id) desc, c.companyName asc");
@@ -530,6 +728,14 @@ public class AnalyticsQueryRepository {
     }
 
     // --- Shared Predicates & Helpers ---
+
+    private boolean needsStudentJoin(AnalyticsFilter filter) {
+        return filter.graduationYear() != null || StringUtils.hasText(filter.branch());
+    }
+
+    private boolean needsCompanyDriveJoin(AnalyticsFilter filter) {
+        return filter.companyId() != null;
+    }
 
     private void appendStudentCohortPredicates(
             StringBuilder jpql,
@@ -640,17 +846,44 @@ public class AnalyticsQueryRepository {
             return "c.companyName asc, c.id asc";
         }
         List<String> clauses = new ArrayList<>();
+        boolean hasIdClause = false;
         for (Sort.Order order : sort) {
             String dir = order.isAscending() ? "asc" : "desc";
             String prop = order.getProperty();
             switch (prop) {
                 case "companyName" -> clauses.add("c.companyName " + dir);
-                case "id" -> clauses.add("c.id " + dir);
+                case "id" -> {
+                    clauses.add("c.id " + dir);
+                    hasIdClause = true;
+                }
                 case "createdAt" -> clauses.add("c.createdAt " + dir);
                 default -> throw new BadRequestException("Unsupported company analytics sort field: " + prop);
             }
         }
-        return clauses.isEmpty() ? "c.companyName asc, c.id asc" : String.join(", ", clauses);
+        if (clauses.isEmpty()) {
+            return "c.companyName asc, c.id asc";
+        }
+        if (!hasIdClause) {
+            clauses.add("c.id asc");
+        }
+        return String.join(", ", clauses);
+    }
+
+    private MonthlyCountRow toMonthlyCountRow(
+            Number yearNum,
+            Number monthNum,
+            long primaryCount,
+            long secondaryCount
+    ) {
+        if (yearNum == null || monthNum == null) {
+            return null;
+        }
+        int year = yearNum.intValue();
+        int month = monthNum.intValue();
+        if (month < 1 || month > 12) {
+            return null;
+        }
+        return new MonthlyCountRow(year, month, primaryCount, secondaryCount);
     }
 
     private List<Tuple> executeTupleQuery(String jpql, Map<String, Object> params) {
@@ -690,13 +923,27 @@ public class AnalyticsQueryRepository {
     public record CompanyApplicationAggregateRow(
             long applicationsReceived,
             long shortlistedCandidates,
-            long selectedCandidates
+            long selectedCandidates,
+            long cohortAcceptedOffers
     ) {
+        public CompanyApplicationAggregateRow(
+                long applicationsReceived,
+                long shortlistedCandidates,
+                long selectedCandidates
+        ) {
+            this(applicationsReceived, shortlistedCandidates, selectedCandidates, -1L);
+        }
     }
 
     public record CompanyOfferAggregateRow(
             long offersIssued,
             long offersAccepted
+    ) {
+    }
+
+    public record StudentPackageAggregateRow(
+            BigDecimal maxCtcLpa,
+            long acceptedOffersCount
     ) {
     }
 

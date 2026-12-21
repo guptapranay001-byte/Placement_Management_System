@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { dashboardService } from '../../services/dashboardService';
-import { companyService } from '../../services/companyService';
 import { applicationService } from '../../services/applicationService';
 import { notificationService } from '../../services/notificationService';
 import { parseApiError } from '../../utils/apiError';
@@ -63,30 +62,47 @@ export default function Dashboard() {
     setNotificationsUnavailable(false);
     setLogoError(false);
 
-    const [dashRes, profRes, appsRes, notifRes] = await Promise.allSettled([
+    const [dashRes, appsRes, notifRes] = await Promise.allSettled([
       dashboardService.getCompanyDashboard(),
-      companyService.getOwnProfile(),
       applicationService.getCompanyApplications({ page: 0, size: 5 }),
       notificationService.getMyNotifications({ page: 0, size: 5 }),
     ]);
 
     if (dashRes.status === 'fulfilled') {
-      setDashboard(dashRes.value);
+      const dashData = dashRes.value;
+      const info = dashData?.companyInfo;
+      setDashboard(dashData);
+      setProfile(
+        info
+          ? {
+              companyName: info.companyName,
+              verificationStatus: info.verificationStatus,
+              industry: info.industry,
+              location: info.location,
+              companySize: info.companySize,
+              website: info.website,
+              description: info.description,
+              contactEmail: info.contactEmail,
+              contactNumber: info.contactNumber,
+              logoUrl: info.logoUrl,
+              verificationRemarks: info.verificationRemarks,
+              recruiterInfo: {
+                name: info.recruiterName,
+                designation: info.recruiterDesignation,
+                email: info.recruiterEmail,
+                phone: info.recruiterPhone,
+              },
+            }
+          : null
+      );
     } else if (dashRes.reason?.response?.status === 404) {
       setProfileMissing(true);
       setDashboard(null);
+      setProfile(null);
     } else {
       const parsed = parseApiError(dashRes.reason, 'Unable to load recruiter dashboard');
       setError(parsed.message);
       setDashboard(null);
-    }
-
-    if (profRes.status === 'fulfilled') {
-      setProfile(profRes.value);
-    } else if (profRes.reason?.response?.status === 404) {
-      setProfileMissing(true);
-      setProfile(null);
-    } else {
       setProfile(null);
     }
 
@@ -322,16 +338,26 @@ export default function Dashboard() {
         <MetricCard
           title="Interviews"
           value={interviews?.totalInterviews ?? 0}
-          subtitle={`${interviews?.upcomingInterviews ?? 0} upcoming · ${interviews?.completedInterviews ?? 0} completed`}
+          subtitle={`${interviews?.upcomingInterviews ?? 0} upcoming · ${
+            interviews?.completedInterviews ?? 0
+          } completed${
+            (interviews?.overdueInterviews ?? 0) > 0
+              ? ` · ${interviews.overdueInterviews} overdue`
+              : ''
+          }${
+            (interviews?.noShowInterviews ?? 0) > 0
+              ? ` · ${interviews.noShowInterviews} no-show`
+              : ''
+          }`}
           icon={Calendar}
           accent="text-purple-700 bg-purple-50 border-purple-200"
         />
         <MetricCard
           title="Offers Issued"
           value={offers?.totalOffersIssued ?? 0}
-          subtitle={`${offers?.accepted ?? 0} accepted · ${
-            hiringMetrics?.offerAcceptanceRate ?? 0
-          }% acceptance`}
+          subtitle={`${offers?.accepted ?? 0} accepted · ${offers?.draft ?? 0} draft · ${
+            offers?.withdrawn ?? 0
+          } withdrawn · ${hiringMetrics?.offerAcceptanceRate ?? 0}% acceptance`}
           icon={Award}
           accent="text-emerald-700 bg-emerald-50 border-emerald-200"
         />
@@ -396,6 +422,31 @@ export default function Dashboard() {
               <p className="text-xs text-slate-500">Hiring Conversion Rate</p>
               <p className="mt-0.5 text-lg font-bold text-slate-900">
                 {hiringMetrics?.hiringConversionRate ?? 0}%
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2">
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 text-xs">
+              <p className="font-semibold text-slate-900">
+                Offer Breakdown ({offers?.totalOffersIssued ?? 0} issued · {offers?.draft ?? 0} draft)
+              </p>
+              <p className="mt-1 text-slate-600">
+                {offers?.pending ?? 0} pending · {offers?.accepted ?? 0} accepted ·{' '}
+                {offers?.rejected ?? 0} rejected · {offers?.expired ?? 0} expired ·{' '}
+                {offers?.withdrawn ?? 0} withdrawn
+              </p>
+            </div>
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 text-xs">
+              <p className="font-semibold text-slate-900">
+                Interview Breakdown ({interviews?.totalInterviews ?? 0} total)
+              </p>
+              <p className="mt-1 text-slate-600">
+                {interviews?.upcomingInterviews ?? 0} upcoming ·{' '}
+                {interviews?.overdueInterviews ?? 0} overdue ·{' '}
+                {interviews?.completedInterviews ?? 0} completed ·{' '}
+                {interviews?.cancelledInterviews ?? 0} cancelled ·{' '}
+                {interviews?.noShowInterviews ?? 0} no-show
               </p>
             </div>
           </div>

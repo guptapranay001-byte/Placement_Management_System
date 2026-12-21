@@ -1,6 +1,7 @@
 package com.placement.notification.repository;
 
 import com.placement.notification.entity.Notification;
+import jakarta.persistence.Tuple;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -13,6 +14,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.lang.Nullable;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface NotificationRepository extends JpaRepository<Notification, Long>, JpaSpecificationExecutor<Notification> {
@@ -27,6 +30,17 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     long countByRecipientUserIdAndReadFalse(Long recipientUserId);
 
     boolean existsByRecipientUserIdAndEventKey(Long recipientUserId, String eventKey);
+
+    @Query("""
+            select n.recipientUser.id, n.eventKey
+            from Notification n
+            where n.recipientUser.id in :recipientUserIds
+              and n.eventKey in :eventKeys
+            """)
+    List<Tuple> findExistingRecipientEventKeys(
+            @Param("recipientUserIds") Collection<Long> recipientUserIds,
+            @Param("eventKeys") Collection<String> eventKeys
+    );
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

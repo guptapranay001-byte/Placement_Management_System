@@ -17,7 +17,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-public interface ApplicationRepository extends JpaRepository<Application, Long>, JpaSpecificationExecutor<Application> {
+public interface ApplicationRepository
+        extends JpaRepository<Application, Long>, JpaSpecificationExecutor<Application>, ApplicationRepositoryCustom {
 
     @Override
     @EntityGraph(attributePaths = {"student", "student.user", "student.academicRecord", "drive", "drive.company", "resume"})

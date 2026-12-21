@@ -2,6 +2,7 @@ package com.placement.dashboard.controller;
 
 import com.placement.common.response.ApiResponse;
 import com.placement.dashboard.dto.AdminDashboardResponse;
+import com.placement.dashboard.dto.BranchAdminDashboardResponse;
 import com.placement.dashboard.dto.CompanyDashboardResponse;
 import com.placement.dashboard.dto.StudentDashboardResponse;
 import com.placement.dashboard.service.DashboardService;
@@ -17,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Role-scoped summary dashboards for ADMIN, STUDENT, and COMPANY users.
+ * Role-scoped summary dashboards for SUPER_ADMIN, BRANCH_ADMIN, STUDENT, and COMPANY users.
  */
 @RestController
 @RequestMapping("/api/v1/dashboard")
@@ -29,10 +30,20 @@ public class DashboardController {
 
     @GetMapping("/admin")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Admin: fetch system-wide placement, drive, application, interview, and offer KPIs")
+    @Operation(summary = "Super Admin: fetch system-wide placement, drive, application, interview, and offer KPIs")
     public ResponseEntity<ApiResponse<AdminDashboardResponse>> getAdminDashboard() {
         AdminDashboardResponse response = dashboardService.getAdminDashboard();
         return ResponseEntity.ok(ApiResponse.ok("Admin dashboard fetched successfully", response));
+    }
+
+    @GetMapping("/branch-admin")
+    @PreAuthorize("hasRole('BRANCH_ADMIN')")
+    @Operation(summary = "Branch Admin: fetch database-scoped student, placement, and eligible drive KPIs")
+    public ResponseEntity<ApiResponse<BranchAdminDashboardResponse>> getBranchAdminDashboard(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        BranchAdminDashboardResponse response = dashboardService.getBranchAdminDashboard(principal.getId());
+        return ResponseEntity.ok(ApiResponse.ok("Branch admin dashboard fetched successfully", response));
     }
 
     @GetMapping("/student")

@@ -130,8 +130,7 @@ public class ApplicationService {
         validateSort(pageable);
         Student student = requireStudentByUserId(userId);
         Specification<Application> spec = ApplicationSpecifications.filterForStudent(student.getId(), status, driveId);
-        Page<ApplicationSummaryResponse> page = applicationRepository.findAll(spec, pageable)
-                .map(application -> applicationMapper.toSummaryResponse(application, false));
+        Page<ApplicationSummaryResponse> page = applicationRepository.findSummaryPage(spec, pageable, false);
         return PagedResponse.from(page);
     }
 
@@ -187,8 +186,7 @@ public class ApplicationService {
         Specification<Application> spec = ApplicationSpecifications.filterForAdmin(
                 driveId, studentId, companyId, status, branch, graduationYear, appliedFrom, appliedTo, search
         );
-        Page<ApplicationSummaryResponse> page = applicationRepository.findAll(spec, pageable)
-                .map(application -> applicationMapper.toSummaryResponse(application, true));
+        Page<ApplicationSummaryResponse> page = applicationRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
     }
 
@@ -224,8 +222,7 @@ public class ApplicationService {
         Specification<Application> spec = ApplicationSpecifications.filterForAdmin(
                 driveId, null, null, status, branch, graduationYear, appliedFrom, appliedTo, search
         );
-        Page<ApplicationSummaryResponse> page = applicationRepository.findAll(spec, pageable)
-                .map(application -> applicationMapper.toSummaryResponse(application, true));
+        Page<ApplicationSummaryResponse> page = applicationRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
     }
 
@@ -250,8 +247,7 @@ public class ApplicationService {
         Specification<Application> spec = ApplicationSpecifications.filterForCompany(
                 company.getId(), driveId, status, branch, graduationYear, appliedFrom, appliedTo, search
         );
-        Page<ApplicationSummaryResponse> page = applicationRepository.findAll(spec, pageable)
-                .map(application -> applicationMapper.toSummaryResponse(application, true));
+        Page<ApplicationSummaryResponse> page = applicationRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
     }
 
@@ -275,8 +271,7 @@ public class ApplicationService {
         Specification<Application> spec = ApplicationSpecifications.filterForCompany(
                 company.getId(), driveId, status, branch, graduationYear, appliedFrom, appliedTo, search
         );
-        Page<ApplicationSummaryResponse> page = applicationRepository.findAll(spec, pageable)
-                .map(application -> applicationMapper.toSummaryResponse(application, true));
+        Page<ApplicationSummaryResponse> page = applicationRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
     }
 

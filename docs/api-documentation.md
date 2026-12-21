@@ -1068,8 +1068,9 @@ Rejection example:
 | Method | Endpoint | Required Role | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/dashboard/admin` | `SUPER_ADMIN` | System-wide student, company, drive, application, interview, offer, and placement KPIs |
+| `GET` | `/api/v1/dashboard/branch-admin` | `BRANCH_ADMIN` | Database-scoped student, placement, and branch-eligible drive KPIs for the Branch Admin's assigned branch |
 | `GET` | `/api/v1/dashboard/student` | `STUDENT` | Personal profile completion, own funnel stats, eligible open drive count, and top-5 safe recent lists |
-| `GET` | `/api/v1/dashboard/company` | `COMPANY` | Own company info, owned drives, applicant funnel, upcoming/completed interviews, offer counts, and hiring rates |
+| `GET` | `/api/v1/dashboard/company` | `COMPANY` | Own company info, owned drives, applicant funnel, upcoming/overdue/completed/no-show interviews, released vs draft offers, and hiring rates |
 
 ### Advanced Analytics Endpoints (`/api/v1/analytics` — `SUPER_ADMIN` only)
 
@@ -1077,20 +1078,22 @@ All analytics endpoints validate and accept optional filters: `graduationYear`, 
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/analytics/placement` | Overall placement rate, branch-wise breakdown, graduation-year breakdown, placed vs unplaced vs opted-out counts |
+| `GET` | `/api/v1/analytics/placement` | Overall placement rate, branch-wise breakdown, graduation-year breakdown, placed vs unplaced vs opted-out counts (scoped to placement activity/accepted offers when `companyId`, `driveId`, or `dateFrom`/`dateTo` are supplied) |
 | `GET` | `/api/v1/analytics/companies` | Paginated per-company funnel (`applicationsReceived`, `shortlistedCandidates`, `selectedCandidates`, `offersIssued`, `offersAccepted`, `hiringConversionRate`) |
 | `GET` | `/api/v1/analytics/packages` | Highest, lowest, average, median CTC (LPA) and CTC range distribution using unique-student accepted offers |
-| `GET` | `/api/v1/analytics/recruitment-trends` | Chronological monthly counts (`applicationsReceived`, `interviewsConducted`, `offersIssued`, `offersAccepted`, `studentsPlaced`) |
+| `GET` | `/api/v1/analytics/recruitment-trends` | Chronological monthly counts (`applicationsReceived`, `interviewsConducted`, `offersIssued`, `offersAccepted`, `studentsPlaced` deduplicated by each student's earliest accepted offer month) |
 | `GET` | `/api/v1/analytics/applications` | Application status totals with branch-wise and company-wise breakdowns |
 
 ### Business Formulas & Consistency Guarantees
 - **Eligible Student Denominator**: `(verificationStatus = VERIFIED AND placementStatus != OPTED_OUT) OR placementStatus = PLACED`. Opted-out students are excluded from the placement denominator while unplaced/verified students remain included.
-- **Placement Percentage**: `(placedStudents / eligibleStudents) * 100` rounded to 2 decimal places (`0.00` if `eligibleStudents == 0`). Derived from `Student.placementStatus = PLACED` (`COUNT`), so duplicate applications or multiple accepted offers for one student never double-count placements.
+- **Placement Percentage**: `(placedStudents / eligibleStudents) * 100` rounded to 2 decimal places (`0.00` if `eligibleStudents == 0`). When unfiltered (or cohort-filtered by `branch`/`graduationYear`), derives from `Student.placementStatus = PLACED`; when filtered by `companyId`, `driveId`, or `dateFrom`/`dateTo`, scopes students to matching placement activity and credits placement only to accepted offers matching those filters (`offers.respondedAt` fallback `offers.updatedAt`).
 - **Package Statistics (CTC LPA)**: Uses `Offer.status = ACCEPTED` with non-null `ctcLpa`, aggregated via `MAX(ctcLpa) GROUP BY student.id` so a student holding multiple accepted offers contributes once and null CTCs never skew averages.
+- **Accepted-Offer Date Filtering**: Accepted offers filter consistently by `Offer.respondedAt` (fallback `Offer.updatedAt`) across `/api/v1/analytics/companies`, `/api/v1/analytics/packages`, and `/api/v1/analytics/recruitment-trends`. Issued offers exclude `DRAFT` and filter by `Offer.offerReleaseDate` (fallback `Offer.createdAt`).
 - **Expired Offer Awareness**: Offers with `status = PENDING` and `offerExpiryDate <= now` are classified as `EXPIRED` immediately across dashboards before the scheduled batch expiry job runs.
 - **Company Hiring Rates**:
-  - `offerAcceptanceRate = (acceptedOffers / releasedOffers) * 100` where `releasedOffers = totalOffers - draftOffers`.
-  - `hiringConversionRate = (acceptedOffers / totalApplicationsReceived) * 100`.
+  - `totalOffersIssued` in Company Dashboard reflects released offers (`status != DRAFT`), with `draft` and `totalOffers` exposed separately.
+  - `offerAcceptanceRate = (acceptedOffers / totalOffersIssued) * 100`.
+  - `hiringConversionRate` on `/api/v1/dashboard/company` and `/api/v1/analytics/companies` is computed within the matching application cohort so mismatched date-window cohorts cannot inflate conversion rates above `100.00%`.
 - **Cancelled Drives**: Excluded from `openDrives` / `totalCurrentlyOpenDrives`; historical applications, interviews, and offers remain included in historical KPIs and analytics.
 - **Security & Privacy**: All dashboard identities derive from `@AuthenticationPrincipal UserPrincipal`; student dashboard omits confidential `feedback`, `interviewScore`, `internalRemarks`, and `recruiterRemarks`.
 

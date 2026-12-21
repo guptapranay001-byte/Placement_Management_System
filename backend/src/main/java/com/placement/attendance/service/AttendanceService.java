@@ -213,8 +213,7 @@ public class AttendanceService {
         Specification<Attendance> spec = AttendanceSpecifications.filterForAdmin(
                 driveId, applicationId, studentId, status, dateFrom, dateTo
         );
-        Page<AttendanceResponse> page = attendanceRepository.findAll(spec, pageable)
-                .map(attendanceMapper::toAdminResponse);
+        Page<AttendanceResponse> page = attendanceRepository.findAdminSummaryPage(spec, pageable);
         return PagedResponse.from(page);
     }
 
@@ -261,8 +260,7 @@ public class AttendanceService {
             throw new ResourceNotFoundException("Placement drive not found with id: " + driveId);
         }
         Page<AttendanceResponse> page = attendanceRepository
-                .findAll(AttendanceSpecifications.forDrive(driveId, status), pageable)
-                .map(attendanceMapper::toAdminResponse);
+                .findAdminSummaryPage(AttendanceSpecifications.forDrive(driveId, status), pageable);
         return PagedResponse.from(page);
     }
 
@@ -308,8 +306,7 @@ public class AttendanceService {
         validateSort(pageable);
         Student student = requireStudentByUserId(userId);
         Page<StudentAttendanceResponse> page = attendanceRepository
-                .findAll(AttendanceSpecifications.forStudent(student.getId(), driveId, status), pageable)
-                .map(attendanceMapper::toStudentResponse);
+                .findStudentSummaryPage(AttendanceSpecifications.forStudent(student.getId(), driveId, status), pageable);
         return PagedResponse.from(page);
     }
 

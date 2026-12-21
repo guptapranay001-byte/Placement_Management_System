@@ -6,6 +6,8 @@ import com.placement.application.entity.Application;
 import com.placement.application.entity.ApplicationStatus;
 import com.placement.application.repository.ApplicationRepository;
 import com.placement.auth.dto.LoginRequest;
+import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.repository.UserRepository;
@@ -37,6 +39,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -44,8 +47,11 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Set;
 
 import static org.hamcrest.Matchers.containsString;
@@ -83,6 +89,8 @@ class DashboardModuleIntegrationTest {
     private OfferRepository offerRepository;
     @Autowired
     private NotificationRepository notificationRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Test
     void dashboardsAndAnalytics_returnAccurateMetricsRespectOwnershipAndValidateFilters() throws Exception {
@@ -439,5 +447,156 @@ class DashboardModuleIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.placementDrives.totalCurrentlyOpenDrives").value(2))
                 .andExpect(jsonPath("$.data.placementDrives.totalEligibleDrives").value(0));
+    }
+
+    @Test
+    void branchAdminDashboard_isolatesAllEightBranchesIncludingCseCsaiAidsAndBlocksGlobalAnalytics() throws Exception {
+        LocalDateTime now = LocalDateTime.now();
+
+        User superAdmin = saveUser("Super Admin", "super.pt006@jecrc.ac.in", UserRole.SUPER_ADMIN);
+        Company acme = saveCompany("hr.eight@acme-pt006.io", "Acme Eight", CompanyVerificationStatus.VERIFIED);
+
+        // CSE gets 2 drives (1 open + 1 closed); CSAI gets 1 open drive; AIDS gets 1 open drive; others get 0
+        saveDrive(acme, "CSE Open", DriveStatus.OPEN, now.minusDays(1), now.plusDays(5),
+                Set.of("CSE"), Set.of(2027), Set.of());
+        saveDrive(acme, "CSE Closed", DriveStatus.CLOSED, now.minusDays(5), now.minusDays(1),
+                Set.of("CSE"), Set.of(2027), Set.of());
+        saveDrive(acme, "CSAI Open", DriveStatus.OPEN, now.minusDays(1), now.plusDays(5),
+                Set.of("CSAI"), Set.of(2027), Set.of());
+        saveDrive(acme, "AIDS Open", DriveStatus.OPEN, now.minusDays(1), now.plusDays(5),
+                Set.of("AIDS"), Set.of(2027), Set.of());
+
+        Map<DepartmentBranch, String> branchTokens = new EnumMap<>(DepartmentBranch.class);
+        int idx = 1;
+        for (DepartmentBranch b : DepartmentBranch.values()) {
+            User coord = new User();
+            coord.setFullName(b.getCode() + " Coordinator");
+            coord.setEmail("coord." + b.getCode().toLowerCase() + "@jecrc.ac.in");
+            coord.setPassword(passwordEncoder.encode("StrongPass@123"));
+            coord.setRole(UserRole.BRANCH_ADMIN);
+            coord.setInstitution(Institution.JECRC_FOUNDATION);
+            coord.setBranch(b);
+            coord.setEnabled(true);
+            coord.setEmailVerified(true);
+            userRepository.saveAndFlush(coord);
+            branchTokens.put(b, login(coord.getEmail()));
+
+            Student st = saveStudent(
+                    "st." + b.getCode().toLowerCase() + "27@jecrc.ac.in",
+                    "Student " + b.getCode(),
+                    "23EJC9" + String.format("%02d", idx++),
+                    b.getCode(),
+                    2027,
+                    VerificationStatus.VERIFIED,
+                    b == DepartmentBranch.CSE ? PlacementStatus.PLACED : PlacementStatus.UNPLACED,
+                    Set.of("Java")
+            );
+            st.getUser().setBranch(b);
+            userRepository.saveAndFlush(st.getUser());
+        }
+
+        // Verify each of the 8 branch admins sees isolated student & drive KPIs
+        for (DepartmentBranch b : DepartmentBranch.values()) {
+            int expectedDrives = switch (b) {
+                case CSE -> 2;
+                case CSAI, AIDS -> 1;
+                default -> 0;
+            };
+            int expectedCurrentlyOpen = (b == DepartmentBranch.CSE || b == DepartmentBranch.CSAI || b == DepartmentBranch.AIDS) ? 1 : 0;
+            int expectedPlaced = b == DepartmentBranch.CSE ? 1 : 0;
+
+            mockMvc.perform(get("/api/v1/dashboard/branch-admin")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + branchTokens.get(b)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.assignedBranch").value(b.getCode()))
+                    .andExpect(jsonPath("$.data.studentStatistics.totalRegisteredStudents").value(1))
+                    .andExpect(jsonPath("$.data.studentStatistics.placedStudents").value(expectedPlaced))
+                    .andExpect(jsonPath("$.data.driveStatistics.totalAccessibleDrives").value(expectedDrives))
+                    .andExpect(jsonPath("$.data.driveStatistics.currentlyOpenDrives").value(expectedCurrentlyOpen));
+
+            // BRANCH_ADMIN remains strictly blocked from global dashboard & global analytics
+            mockMvc.perform(get("/api/v1/dashboard/admin")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + branchTokens.get(b)))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(get("/api/v1/analytics/placement")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + branchTokens.get(b)))
+                    .andExpect(status().isForbidden());
+        }
+
+        // SUPER_ADMIN global dashboard still returns all 8 students & all 4 drives, and cannot hit /branch-admin
+        String superToken = login(superAdmin.getEmail());
+        mockMvc.perform(get("/api/v1/dashboard/admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.studentStatistics.totalRegisteredStudents").value(8))
+                .andExpect(jsonPath("$.data.driveStatistics.totalDrives").value(4));
+
+        mockMvc.perform(get("/api/v1/dashboard/branch-admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void phase7cAnalytics_endToEndCrossMonthParityAndCompanyDashboardDraftSeparation() throws Exception {
+        LocalDateTime aug = LocalDateTime.of(2026, 8, 5, 10, 0);
+        LocalDateTime nov = LocalDateTime.of(2026, 11, 15, 10, 0);
+        LocalDateTime dec = LocalDateTime.of(2026, 12, 10, 10, 0);
+
+        User superAdmin = saveUser("Super E2E", "super.e2e.p7c@jecrc.ac.in", UserRole.SUPER_ADMIN);
+        Student s1 = saveStudent("s1.e2e27@jecrc.ac.in", "Aarav CSE", "23BCON991", "CSE", 2027,
+                VerificationStatus.VERIFIED, PlacementStatus.PLACED, Set.of("Java"));
+        Student s2 = saveStudent("s2.e2e27@jecrc.ac.in", "Neha CSAI", "23BCON992", "CSAI", 2027,
+                VerificationStatus.VERIFIED, PlacementStatus.UNPLACED, Set.of("Python"));
+        jdbcTemplate.update("update students set created_at = ? where id in (?, ?)",
+                Timestamp.valueOf(aug), s1.getId(), s2.getId());
+
+        Company acme = saveCompany("hr@acme-e2e7c.io", "Acme E2E", CompanyVerificationStatus.VERIFIED);
+        PlacementDrive drive = saveDrive(acme, "Platform Engineer", DriveStatus.OPEN, nov.minusDays(2), dec.plusDays(10),
+                Set.of("CSE", "CSAI"), Set.of(2027), Set.of());
+
+        Application a1 = saveApp(s1, drive, ApplicationStatus.SELECTED);
+        jdbcTemplate.update("update applications set applied_at = ? where id = ?",
+                Timestamp.valueOf(nov), a1.getId());
+        saveOffer(a1, OfferStatus.ACCEPTED, new BigDecimal("18.00"), nov, dec.plusDays(10), dec);
+
+        Application a2 = saveApp(s2, drive, ApplicationStatus.SELECTED);
+        jdbcTemplate.update("update applications set applied_at = ? where id = ?",
+                Timestamp.valueOf(dec), a2.getId());
+        // DRAFT offer for s2 must NOT inflate Company Dashboard totalOffersIssued
+        saveOffer(a2, OfferStatus.DRAFT, new BigDecimal("14.00"), null, dec.plusDays(10), null);
+
+        String superToken = login(superAdmin.getEmail());
+        String companyToken = login(acme.getUser().getEmail());
+
+        // Company dashboard: 1 issued offer (excludes DRAFT), 1 draft, 2 totalOffers
+        mockMvc.perform(get("/api/v1/dashboard/company")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.offers.totalOffers").value(2))
+                .andExpect(jsonPath("$.data.offers.totalOffersIssued").value(1))
+                .andExpect(jsonPath("$.data.offers.draft").value(1))
+                .andExpect(jsonPath("$.data.offers.accepted").value(1))
+                .andExpect(jsonPath("$.data.hiringMetrics.offerAcceptanceRate").value(100.0));
+
+        // Dec-filtered analytics: offersAccepted=1 matches packages=1 and trends=1, conversion stays <= 100%
+        mockMvc.perform(get("/api/v1/analytics/companies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .param("companyId", String.valueOf(acme.getId()))
+                        .param("dateFrom", "2026-12-01T00:00:00")
+                        .param("dateTo", "2026-12-31T23:59:59"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].applicationsReceived").value(1))
+                .andExpect(jsonPath("$.data.content[0].offersIssued").value(0))
+                .andExpect(jsonPath("$.data.content[0].offersAccepted").value(1))
+                .andExpect(jsonPath("$.data.content[0].hiringConversionRate").value(0.0));
+
+        mockMvc.perform(get("/api/v1/analytics/placement")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .param("companyId", String.valueOf(acme.getId()))
+                        .param("dateFrom", "2026-12-01T00:00:00")
+                        .param("dateTo", "2026-12-31T23:59:59"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalRegisteredStudents").value(2))
+                .andExpect(jsonPath("$.data.placedStudents").value(1));
     }
 }

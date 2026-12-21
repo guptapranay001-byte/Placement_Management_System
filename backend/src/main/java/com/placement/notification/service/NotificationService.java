@@ -19,6 +19,7 @@ import com.placement.notification.event.PlacementNotificationEvent;
 import com.placement.notification.repository.NotificationAnnouncementRepository;
 import com.placement.notification.repository.NotificationRepository;
 import com.placement.notification.repository.NotificationSpecifications;
+import jakarta.persistence.Tuple;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -262,19 +263,29 @@ public class NotificationService {
             return List.of();
         }
         LocalDateTime timestamp = now();
-        Set<Long> seenUserIds = new LinkedHashSet<>();
-        List<Notification> toSave = new ArrayList<>();
-        List<EmailNotificationPayload> emailPayloads = new ArrayList<>();
+        List<NotificationDeliveryItem> rawItems = event.getItems();
 
-        for (NotificationDeliveryItem item : event.getItems()) {
-            if (item.recipientUserId() == null || !seenUserIds.add(item.recipientUserId())) {
+        Set<Long> requestedItemUserIds = new LinkedHashSet<>();
+        for (NotificationDeliveryItem item : rawItems) {
+            if (item.recipientUserId() != null) {
+                requestedItemUserIds.add(item.recipientUserId());
+            }
+        }
+        Map<Long, User> itemUsersById = userAccountLookupService.getRequiredUsersByIds(requestedItemUserIds);
+
+        Set<Long> seenUserIds = new LinkedHashSet<>();
+        List<PendingEventNotification> candidates = new ArrayList<>();
+
+        for (NotificationDeliveryItem item : rawItems) {
+            Long recipientId = item.recipientUserId();
+            if (recipientId == null || !seenUserIds.add(recipientId)) {
                 continue;
             }
-            User recipient = userAccountLookupService.getRequiredUser(item.recipientUserId());
-            if (!recipient.isEnabled()) {
+            User recipient = itemUsersById.get(recipientId);
+            if (recipient == null || !recipient.isEnabled()) {
                 continue;
             }
-            addIfNotDuplicate(recipient, item, timestamp, toSave, emailPayloads);
+            candidates.add(new PendingEventNotification(recipient, item));
         }
 
         NotificationDeliveryItem adminTemplate = event.getAdminTemplate();
@@ -284,8 +295,47 @@ public class NotificationService {
                 if (!seenUserIds.add(admin.getId())) {
                     continue;
                 }
-                addIfNotDuplicate(admin, adminTemplate, timestamp, toSave, emailPayloads);
+                candidates.add(new PendingEventNotification(admin, adminTemplate));
             }
+        }
+
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+
+        Set<Long> eventCheckUserIds = new LinkedHashSet<>();
+        Set<String> eventKeys = new LinkedHashSet<>();
+        for (PendingEventNotification candidate : candidates) {
+            if (StringUtils.hasText(candidate.item().eventKey())) {
+                eventCheckUserIds.add(candidate.recipient().getId());
+                eventKeys.add(candidate.item().eventKey());
+            }
+        }
+
+        Set<RecipientEventKey> existingPairs = Collections.emptySet();
+        if (!eventCheckUserIds.isEmpty() && !eventKeys.isEmpty()) {
+            List<Tuple> existingRows = notificationRepository.findExistingRecipientEventKeys(eventCheckUserIds, eventKeys);
+            existingPairs = new HashSet<>(existingRows.size());
+            for (Tuple row : existingRows) {
+                Long existingUserId = row.get(0, Long.class);
+                String existingKey = row.get(1, String.class);
+                if (existingUserId != null && existingKey != null) {
+                    existingPairs.add(new RecipientEventKey(existingUserId, existingKey));
+                }
+            }
+        }
+
+        List<Notification> toSave = new ArrayList<>(candidates.size());
+        List<EmailNotificationPayload> emailPayloads = new ArrayList<>(candidates.size());
+        for (PendingEventNotification candidate : candidates) {
+            User recipient = candidate.recipient();
+            NotificationDeliveryItem item = candidate.item();
+            String eventKey = item.eventKey();
+            if (StringUtils.hasText(eventKey)
+                    && existingPairs.contains(new RecipientEventKey(recipient.getId(), eventKey))) {
+                continue;
+            }
+            addNotificationCandidate(recipient, item, timestamp, toSave, emailPayloads);
         }
 
         if (!toSave.isEmpty()) {
@@ -294,7 +344,7 @@ public class NotificationService {
         return emailPayloads;
     }
 
-    private void addIfNotDuplicate(
+    private void addNotificationCandidate(
             User recipient,
             NotificationDeliveryItem item,
             LocalDateTime timestamp,
@@ -302,10 +352,6 @@ public class NotificationService {
             List<EmailNotificationPayload> emailPayloads
     ) {
         String eventKey = item.eventKey();
-        if (StringUtils.hasText(eventKey)
-                && notificationRepository.existsByRecipientUserIdAndEventKey(recipient.getId(), eventKey)) {
-            return;
-        }
         Notification notification = new Notification();
         notification.setRecipientUser(recipient);
         notification.setTitle(item.title());
@@ -379,5 +425,11 @@ public class NotificationService {
 
     private void validateSort(Pageable pageable, Set<String> allowedProperties, String allowedList) {
         SortValidationUtil.validateSort(pageable, allowedProperties, allowedList);
+    }
+
+    private record PendingEventNotification(User recipient, NotificationDeliveryItem item) {
+    }
+
+    private record RecipientEventKey(Long userId, String eventKey) {
     }
 }

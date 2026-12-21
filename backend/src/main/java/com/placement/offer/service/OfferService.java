@@ -165,8 +165,7 @@ public class OfferService {
                 studentId, companyId, driveId, status, employmentType, minCtcLpa, maxCtcLpa,
                 releaseFrom, releaseTo, expiryFrom, expiryTo, search, referenceTime
         );
-        Page<OfferSummaryResponse> page = offerRepository.findAll(spec, pageable)
-                .map(offer -> offerMapper.toSummaryResponse(offer, referenceTime));
+        Page<OfferSummaryResponse> page = offerRepository.findSummaryPage(spec, pageable, referenceTime);
         return PagedResponse.from(page);
     }
 
@@ -257,8 +256,7 @@ public class OfferService {
                 company.getId(), driveId, status, employmentType, minCtcLpa, maxCtcLpa,
                 releaseFrom, releaseTo, expiryFrom, expiryTo, search, referenceTime
         );
-        Page<OfferSummaryResponse> page = offerRepository.findAll(spec, pageable)
-                .map(offer -> offerMapper.toSummaryResponse(offer, referenceTime));
+        Page<OfferSummaryResponse> page = offerRepository.findSummaryPage(spec, pageable, referenceTime);
         return PagedResponse.from(page);
     }
 
@@ -322,8 +320,7 @@ public class OfferService {
         Student student = requireStudentByUserId(userId);
         LocalDateTime referenceTime = now();
         Specification<Offer> spec = OfferSpecifications.filterForStudent(student.getId(), status, referenceTime);
-        Page<OfferSummaryResponse> page = offerRepository.findAll(spec, pageable)
-                .map(offer -> offerMapper.toSummaryResponse(offer, referenceTime));
+        Page<OfferSummaryResponse> page = offerRepository.findSummaryPage(spec, pageable, referenceTime);
         return PagedResponse.from(page);
     }
 

@@ -9,6 +9,8 @@ import com.placement.dashboard.dto.AdminDashboardResponse;
 import com.placement.dashboard.dto.AdminDashboardResponse.OfferStatistics;
 import com.placement.dashboard.dto.AdminDashboardResponse.PlacementStatistics;
 import com.placement.dashboard.dto.AdminDashboardResponse.StudentStatistics;
+import com.placement.dashboard.dto.BranchAdminDashboardResponse;
+import com.placement.dashboard.dto.BranchAdminDashboardResponse.BranchDriveStatistics;
 import com.placement.dashboard.dto.CompanyDashboardResponse;
 import com.placement.dashboard.dto.CompanyDashboardResponse.CompanyInfo;
 import com.placement.dashboard.dto.CompanyDashboardResponse.HiringMetrics;
@@ -17,8 +19,10 @@ import com.placement.dashboard.dto.StudentDashboardResponse;
 import com.placement.dashboard.dto.StudentDashboardResponse.DriveOverview;
 import com.placement.dashboard.dto.StudentDashboardResponse.ProfileOverview;
 import com.placement.dashboard.repository.DashboardQueryRepository;
+import com.placement.dashboard.repository.DashboardQueryRepository.BranchStudentAggregate;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.service.DriveEligibilityCalculator;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -31,6 +35,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Role-scoped dashboard aggregation service for ADMIN, STUDENT, and COMPANY dashboards.
@@ -45,14 +50,16 @@ public class DashboardService {
     private final StudentRepository studentRepository;
     private final CompanyRepository companyRepository;
     private final DriveEligibilityCalculator eligibilityCalculator;
+    private final BranchAccessService branchAccessService;
     private final Clock clock;
 
     @Transactional(readOnly = true)
     public AdminDashboardResponse getAdminDashboard() {
         LocalDateTime currentNow = LocalDateTime.now(clock);
 
-        StudentStatistics studentStats = dashboardQueryRepository.fetchAdminStudentStatistics();
-        long eligibleStudents = dashboardQueryRepository.fetchAdminEligibleStudentCount();
+        BranchStudentAggregate studentAggregate = dashboardQueryRepository.fetchAdminStudentStatisticsWithEligible();
+        StudentStatistics studentStats = studentAggregate.studentStatistics();
+        long eligibleStudents = studentAggregate.eligibleStudents();
         long placedStudents = studentStats.getPlacedStudents();
 
         OfferStatistics offerStats = dashboardQueryRepository.fetchAdminOfferStatistics(currentNow);
@@ -77,6 +84,45 @@ public class DashboardService {
                 .interviewStatistics(dashboardQueryRepository.fetchAdminInterviewStatistics())
                 .offerStatistics(offerStats)
                 .placementStatistics(placementStats)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public BranchAdminDashboardResponse getBranchAdminDashboard(Long actingUserId) {
+        DepartmentBranch assignedBranch = branchAccessService.requireAssignedBranch(actingUserId);
+        String branchCode = assignedBranch.getCode();
+        LocalDateTime currentNow = LocalDateTime.now(clock);
+
+        BranchStudentAggregate studentAggregate =
+                dashboardQueryRepository.fetchBranchStudentStatisticsWithEligible(branchCode);
+        StudentStatistics studentStats = studentAggregate.studentStatistics();
+        long eligibleStudents = studentAggregate.eligibleStudents();
+        long placedStudents = studentStats.getPlacedStudents();
+
+        List<BigDecimal> packagesAsc =
+                dashboardQueryRepository.fetchDistinctPlacedStudentPackagesAscendingForBranch(branchCode);
+        PackageSummaryCalculator.PackageStats pkgSummary = PackageSummaryCalculator.summarizeAscending(packagesAsc);
+        long acceptedOffersCount = dashboardQueryRepository.countAcceptedOffersForBranch(branchCode);
+
+        PlacementStatistics placementStats = PlacementStatistics.builder()
+                .totalEligibleStudents(eligibleStudents)
+                .totalPlacedStudents(placedStudents)
+                .placementPercentage(PackageSummaryCalculator.calculatePercentage(placedStudents, eligibleStudents))
+                .averagePackage(pkgSummary.average())
+                .highestPackage(pkgSummary.highest())
+                .lowestPackage(pkgSummary.lowest())
+                .acceptedOffersCount(acceptedOffersCount)
+                .build();
+
+        BranchDriveStatistics driveStats =
+                dashboardQueryRepository.fetchBranchDriveStatistics(branchCode, currentNow);
+
+        return BranchAdminDashboardResponse.builder()
+                .assignedBranch(branchCode)
+                .assignedBranchName(assignedBranch.getDisplayName())
+                .studentStatistics(studentStats)
+                .placementStatistics(placementStats)
+                .driveStatistics(driveStats)
                 .build();
     }
 
@@ -158,8 +204,11 @@ public class DashboardService {
                 .contactEmail(company.getContactEmail())
                 .contactNumber(company.getContactNumber())
                 .logoUrl(company.getLogoUrl())
+                .verificationRemarks(company.getVerificationRemarks())
                 .recruiterName(recruiter != null ? recruiter.getName() : null)
+                .recruiterDesignation(recruiter != null ? recruiter.getDesignation() : null)
                 .recruiterEmail(recruiter != null ? recruiter.getEmail() : null)
+                .recruiterPhone(recruiter != null ? recruiter.getPhone() : null)
                 .build();
 
         var driveStats = dashboardQueryRepository.fetchCompanyDriveStats(company.getId());
@@ -168,7 +217,7 @@ public class DashboardService {
         OfferStats offerStats = dashboardQueryRepository.fetchCompanyOfferStats(company.getId(), currentNow);
         long selectedCandidates = dashboardQueryRepository.countDistinctSelectedCandidatesForCompany(company.getId());
 
-        long releasedOffers = offerStats.getTotalOffersIssued() - offerStats.getDraft();
+        long releasedOffers = offerStats.getTotalOffersIssued();
         long acceptedOffers = offerStats.getAccepted();
 
         HiringMetrics hiringMetrics = HiringMetrics.builder()
@@ -197,11 +246,18 @@ public class DashboardService {
                 || student.getPlacementStatus() != PlacementStatus.UNPLACED) {
             return 0L;
         }
-        List<PlacementDrive> candidates = dashboardQueryRepository.findCandidateOpenDrivesForEligibility(
+        List<Long> candidateDriveIds = dashboardQueryRepository.findCandidateOpenDriveIdsForEligibility(
                 student, authoritativeBranch, currentNow
         );
-        return candidates.stream()
-                .filter(drive -> eligibilityCalculator.evaluate(student, drive, currentNow).isEligible())
+        if (candidateDriveIds.isEmpty()) {
+            return 0L;
+        }
+        Map<Long, List<String>> requiredSkillsByDrive =
+                dashboardQueryRepository.findRequiredSkillsByDriveIds(candidateDriveIds);
+        return candidateDriveIds.stream()
+                .filter(driveId -> eligibilityCalculator.areRequiredSkillsSatisfied(
+                        student.getSkills(), requiredSkillsByDrive.get(driveId)
+                ))
                 .count();
     }
 }

@@ -147,9 +147,10 @@ export function AnalyticsFilterBar({
         <p className="flex items-start gap-1.5 text-[11px] text-slate-500">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
           <span>
-            Date range filters application, interview, offer, or student registration timestamps.
-            Placement status breakdown (Placed, Unplaced, Opted Out) is shown directly below as a
-            student status filter parameter is not exposed by the backend analytics filter.
+            Date range filters placement activity timestamps (applications, completed interviews,
+            offer releases, and offer acceptances). Placement status breakdown (Placed, Unplaced,
+            Opted Out) is shown directly below as a student status filter parameter is not exposed
+            by the backend analytics filter.
           </span>
         </p>
 

@@ -161,6 +161,23 @@ public class DriveEligibilityCalculator {
         return false;
     }
 
+    /**
+     * Checks whether a student satisfies all required drive skills case-insensitively without hydrating full drives.
+     */
+    public boolean areRequiredSkillsSatisfied(Set<String> studentSkills, Collection<String> requiredSkills) {
+        if (requiredSkills == null || requiredSkills.isEmpty()) {
+            return true;
+        }
+        Set<String> studentSkillLower = normalizeSkillTokens(studentSkills);
+        for (String required : requiredSkills) {
+            if (required != null && !required.isBlank()
+                    && !studentSkillLower.contains(required.trim().toLowerCase(Locale.ROOT))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void evaluateSkills(
             Set<String> studentSkills,
             Set<String> requiredSkills,
@@ -170,14 +187,7 @@ public class DriveEligibilityCalculator {
         if (requiredSkills == null || requiredSkills.isEmpty()) {
             return;
         }
-        Set<String> studentSkillLower = new HashSet<>();
-        if (studentSkills != null) {
-            for (String skill : studentSkills) {
-                if (skill != null && !skill.isBlank()) {
-                    studentSkillLower.add(skill.trim().toLowerCase(Locale.ROOT));
-                }
-            }
-        }
+        Set<String> studentSkillLower = normalizeSkillTokens(studentSkills);
         for (String required : requiredSkills) {
             if (required == null || required.isBlank()) {
                 continue;
@@ -188,5 +198,17 @@ public class DriveEligibilityCalculator {
                 missingSkills.add(required);
             }
         }
+    }
+
+    private Set<String> normalizeSkillTokens(Set<String> studentSkills) {
+        Set<String> studentSkillLower = new HashSet<>();
+        if (studentSkills != null) {
+            for (String skill : studentSkills) {
+                if (skill != null && !skill.isBlank()) {
+                    studentSkillLower.add(skill.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return studentSkillLower;
     }
 }

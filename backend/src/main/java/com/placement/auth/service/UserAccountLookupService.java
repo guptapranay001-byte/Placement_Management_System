@@ -32,6 +32,26 @@ public class UserAccountLookupService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
     }
 
+    /**
+     * Batch-loads all requested user accounts in one query while failing if any requested ID is missing.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, User> getRequiredUsersByIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> uniqueIds = new LinkedHashSet<>(userIds);
+        Map<Long, User> usersById = userRepository.findAllById(uniqueIds).stream()
+                .collect(Collectors.toMap(User::getId, Function.identity()));
+        List<Long> missingIds = uniqueIds.stream()
+                .filter(id -> !usersById.containsKey(id))
+                .toList();
+        if (!missingIds.isEmpty()) {
+            throw new ResourceNotFoundException("User not found with id: " + missingIds.getFirst());
+        }
+        return usersById;
+    }
+
     @Transactional
     public User getRequiredUserForUpdate(Long userId) {
         return userRepository.findByIdForUpdate(userId)

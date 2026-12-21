@@ -57,8 +57,10 @@ public class StudentDashboardResponse {
     public static class InterviewOverview {
         private final long totalInterviews;
         private final long upcomingInterviews;
+        private final long overdueInterviews;
         private final long completedInterviews;
         private final long cancelledInterviews;
+        private final long noShowInterviews;
     }
 
     @Getter
@@ -69,6 +71,7 @@ public class StudentDashboardResponse {
         private final long acceptedOffers;
         private final long rejectedOffers;
         private final long expiredOffers;
+        private final long withdrawnOffers;
     }
 
     @Getter

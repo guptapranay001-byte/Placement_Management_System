@@ -9,7 +9,6 @@ import com.placement.common.exception.BadRequestException;
 import com.placement.dashboard.dto.AnalyticsFilter;
 import com.placement.dashboard.dto.PlacementAnalyticsResponse;
 import com.placement.dashboard.repository.AnalyticsQueryRepository;
-import com.placement.dashboard.repository.AnalyticsQueryRepository.StudentPlacementTotals;
 import com.placement.dashboard.service.AnalyticsService;
 import com.placement.student.dto.AcademicDetailsDto;
 import com.placement.student.dto.CertificationDto;
@@ -62,8 +61,6 @@ class Pt012ValidationAndAnalyticsTest {
     @Test
     void analyticsService_rejectsInvalidAndAiBranch_andAcceptsOfficialBranches() {
         AnalyticsService service = new AnalyticsService(analyticsQueryRepository);
-        when(analyticsQueryRepository.fetchStudentPlacementTotals(any()))
-                .thenReturn(new StudentPlacementTotals(0L, 0L, 0L, 0L, 0L));
         when(analyticsQueryRepository.fetchPlacementGroupedByBranch(any())).thenReturn(List.of());
         when(analyticsQueryRepository.fetchPlacementGroupedByGraduationYear(any())).thenReturn(List.of());
 

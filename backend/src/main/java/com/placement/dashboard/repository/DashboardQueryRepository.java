@@ -4,6 +4,7 @@ import com.placement.application.entity.ApplicationStatus;
 import com.placement.auth.entity.DepartmentBranch;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.dashboard.dto.AdminDashboardResponse.*;
+import com.placement.dashboard.dto.BranchAdminDashboardResponse.BranchDriveStatistics;
 import com.placement.dashboard.dto.CompanyDashboardResponse.*;
 import com.placement.dashboard.dto.StudentDashboardResponse.*;
 import com.placement.interview.entity.InterviewMode;
@@ -25,8 +26,12 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Optimized aggregate JPQL and DTO-scalar repository for Admin, Student, and Company dashboards.
@@ -40,6 +45,10 @@ public class DashboardQueryRepository {
     // --- Admin Aggregates ---
 
     public StudentStatistics fetchAdminStudentStatistics() {
+        return fetchAdminStudentStatisticsWithEligible().studentStatistics();
+    }
+
+    public BranchStudentAggregate fetchAdminStudentStatisticsWithEligible() {
         Tuple t = entityManager.createQuery("""
                         select
                             count(s.id),
@@ -61,7 +70,7 @@ public class DashboardQueryRepository {
                 .setParameter("optedOut", PlacementStatus.OPTED_OUT)
                 .getSingleResult();
 
-        return StudentStatistics.builder()
+        StudentStatistics stats = StudentStatistics.builder()
                 .totalRegisteredStudents(toLong(t.get(0)))
                 .verifiedStudents(toLong(t.get(1)))
                 .pendingVerificationStudents(toLong(t.get(2)))
@@ -70,18 +79,124 @@ public class DashboardQueryRepository {
                 .unplacedStudents(toLong(t.get(5)))
                 .optedOutStudents(toLong(t.get(6)))
                 .build();
+        return new BranchStudentAggregate(stats, toLong(t.get(7)));
     }
 
-    public long fetchAdminEligibleStudentCount() {
-        Long count = entityManager.createQuery("""
-                        select count(s.id)
+    public BranchStudentAggregate fetchBranchStudentStatisticsWithEligible(String branchCode) {
+        if (branchCode == null || branchCode.isBlank()) {
+            return new BranchStudentAggregate(StudentStatistics.builder().build(), 0L);
+        }
+        String normalizedBranch = branchCode.trim().toUpperCase(Locale.ROOT);
+        Tuple t = entityManager.createQuery("""
+                        select
+                            count(s.id),
+                            count(case when s.verificationStatus = :verified then 1 end),
+                            count(case when s.verificationStatus = :pendingVerify then 1 end),
+                            count(case when s.verificationStatus = :rejectedVerify then 1 end),
+                            count(case when s.placementStatus = :placed then 1 end),
+                            count(case when s.placementStatus = :unplaced then 1 end),
+                            count(case when s.placementStatus = :optedOut then 1 end),
+                            count(case when (s.verificationStatus = :verified and s.placementStatus <> :optedOut)
+                                         or s.placementStatus = :placed then 1 end)
                         from Student s
-                        where (s.verificationStatus = :verified and s.placementStatus <> :optedOut)
-                           or s.placementStatus = :placed
-                        """, Long.class)
+                        where s.branch = :branchCode
+                        """, Tuple.class)
+                .setParameter("branchCode", normalizedBranch)
                 .setParameter("verified", VerificationStatus.VERIFIED)
-                .setParameter("optedOut", PlacementStatus.OPTED_OUT)
+                .setParameter("pendingVerify", VerificationStatus.PENDING)
+                .setParameter("rejectedVerify", VerificationStatus.REJECTED)
                 .setParameter("placed", PlacementStatus.PLACED)
+                .setParameter("unplaced", PlacementStatus.UNPLACED)
+                .setParameter("optedOut", PlacementStatus.OPTED_OUT)
+                .getSingleResult();
+
+        StudentStatistics stats = StudentStatistics.builder()
+                .totalRegisteredStudents(toLong(t.get(0)))
+                .verifiedStudents(toLong(t.get(1)))
+                .pendingVerificationStudents(toLong(t.get(2)))
+                .rejectedStudents(toLong(t.get(3)))
+                .placedStudents(toLong(t.get(4)))
+                .unplacedStudents(toLong(t.get(5)))
+                .optedOutStudents(toLong(t.get(6)))
+                .build();
+        return new BranchStudentAggregate(stats, toLong(t.get(7)));
+    }
+
+    public BranchDriveStatistics fetchBranchDriveStatistics(String branchCode, LocalDateTime now) {
+        if (branchCode == null || branchCode.isBlank()) {
+            return BranchDriveStatistics.builder().build();
+        }
+        String normalizedBranch = branchCode.trim().toUpperCase(Locale.ROOT);
+        Tuple t = entityManager.createQuery("""
+                        select
+                            count(distinct d.id),
+                            count(distinct case when d.status = :open then d.id end),
+                            count(distinct case when d.status = :open
+                                                 and c.verificationStatus = :verified
+                                                 and cu.enabled = true
+                                                 and d.applicationOpeningDate <= :now
+                                                 and d.applicationClosingDate >= :now then d.id end),
+                            count(distinct case when d.status = :draft then d.id end),
+                            count(distinct case when d.status = :closed then d.id end),
+                            count(distinct case when d.status = :completed then d.id end),
+                            count(distinct case when d.status = :cancelled then d.id end)
+                        from PlacementDrive d
+                        join d.company c
+                        join c.user cu
+                        join d.eligibleBranches b
+                        where b = :branchCode
+                        """, Tuple.class)
+                .setParameter("branchCode", normalizedBranch)
+                .setParameter("open", DriveStatus.OPEN)
+                .setParameter("verified", CompanyVerificationStatus.VERIFIED)
+                .setParameter("draft", DriveStatus.DRAFT)
+                .setParameter("closed", DriveStatus.CLOSED)
+                .setParameter("completed", DriveStatus.COMPLETED)
+                .setParameter("cancelled", DriveStatus.CANCELLED)
+                .setParameter("now", now)
+                .getSingleResult();
+
+        return BranchDriveStatistics.builder()
+                .totalAccessibleDrives(toLong(t.get(0)))
+                .openDrives(toLong(t.get(1)))
+                .currentlyOpenDrives(toLong(t.get(2)))
+                .draftDrives(toLong(t.get(3)))
+                .closedDrives(toLong(t.get(4)))
+                .completedDrives(toLong(t.get(5)))
+                .cancelledDrives(toLong(t.get(6)))
+                .build();
+    }
+
+    public List<BigDecimal> fetchDistinctPlacedStudentPackagesAscendingForBranch(String branchCode) {
+        if (branchCode == null || branchCode.isBlank()) {
+            return List.of();
+        }
+        return entityManager.createQuery("""
+                        select max(o.ctcLpa)
+                        from Offer o
+                        where o.status = :accepted
+                          and o.ctcLpa is not null
+                          and o.application.student.branch = :branchCode
+                        group by o.application.student.id
+                        order by max(o.ctcLpa) asc
+                        """, BigDecimal.class)
+                .setParameter("accepted", OfferStatus.ACCEPTED)
+                .setParameter("branchCode", branchCode.trim().toUpperCase(Locale.ROOT))
+                .getResultList();
+    }
+
+    public long countAcceptedOffersForBranch(String branchCode) {
+        if (branchCode == null || branchCode.isBlank()) {
+            return 0L;
+        }
+        Long count = entityManager.createQuery("""
+                        select count(o.id)
+                        from Offer o
+                        where o.status = :accepted
+                          and o.application.student.branch = :branchCode
+                        """, Long.class)
+                .setParameter("accepted", OfferStatus.ACCEPTED)
+                .setParameter("branchCode", branchCode.trim().toUpperCase(Locale.ROOT))
                 .getSingleResult();
         return count != null ? count : 0L;
     }
@@ -285,8 +400,10 @@ public class DashboardQueryRepository {
                         select
                             count(i.id),
                             count(case when i.status in (:scheduled, :rescheduled) and i.scheduledAt > :now then 1 end),
+                            count(case when i.status in (:scheduled, :rescheduled) and i.scheduledAt <= :now then 1 end),
                             count(case when i.status = :completed then 1 end),
-                            count(case when i.status = :cancelled then 1 end)
+                            count(case when i.status = :cancelled then 1 end),
+                            count(case when i.status = :noShow then 1 end)
                         from Interview i
                         where i.application.student.id = :studentId
                         """, Tuple.class)
@@ -295,14 +412,17 @@ public class DashboardQueryRepository {
                 .setParameter("rescheduled", InterviewStatus.RESCHEDULED)
                 .setParameter("completed", InterviewStatus.COMPLETED)
                 .setParameter("cancelled", InterviewStatus.CANCELLED)
+                .setParameter("noShow", InterviewStatus.NO_SHOW)
                 .setParameter("now", now)
                 .getSingleResult();
 
         return InterviewOverview.builder()
                 .totalInterviews(toLong(t.get(0)))
                 .upcomingInterviews(toLong(t.get(1)))
-                .completedInterviews(toLong(t.get(2)))
-                .cancelledInterviews(toLong(t.get(3)))
+                .overdueInterviews(toLong(t.get(2)))
+                .completedInterviews(toLong(t.get(3)))
+                .cancelledInterviews(toLong(t.get(4)))
+                .noShowInterviews(toLong(t.get(5)))
                 .build();
     }
 
@@ -314,7 +434,8 @@ public class DashboardQueryRepository {
                             count(case when o.status = :accepted then 1 end),
                             count(case when o.status = :rejected then 1 end),
                             count(case when o.status = :expired
-                                          or (o.status = :pending and o.offerExpiryDate <= :now) then 1 end)
+                                          or (o.status = :pending and o.offerExpiryDate <= :now) then 1 end),
+                            count(case when o.status = :withdrawn then 1 end)
                         from Offer o
                         where o.application.student.id = :studentId
                           and o.status <> :draft
@@ -325,6 +446,7 @@ public class DashboardQueryRepository {
                 .setParameter("accepted", OfferStatus.ACCEPTED)
                 .setParameter("rejected", OfferStatus.REJECTED)
                 .setParameter("expired", OfferStatus.EXPIRED)
+                .setParameter("withdrawn", OfferStatus.WITHDRAWN)
                 .setParameter("now", now)
                 .getSingleResult();
 
@@ -334,6 +456,7 @@ public class DashboardQueryRepository {
                 .acceptedOffers(toLong(t.get(2)))
                 .rejectedOffers(toLong(t.get(3)))
                 .expiredOffers(toLong(t.get(4)))
+                .withdrawnOffers(toLong(t.get(5)))
                 .build();
     }
 
@@ -392,7 +515,11 @@ public class DashboardQueryRepository {
             String authoritativeBranch,
             LocalDateTime now
     ) {
-        if (authoritativeBranch == null || authoritativeBranch.isBlank()) {
+        if (authoritativeBranch == null
+                || authoritativeBranch.isBlank()
+                || student.getGraduationYear() == null
+                || student.getCgpa() == null
+                || student.getActiveBacklogs() == null) {
             return List.of();
         }
         return entityManager.createQuery("""
@@ -406,17 +533,89 @@ public class DashboardQueryRepository {
                           and cu.enabled = true
                           and d.applicationOpeningDate <= :now
                           and d.applicationClosingDate >= :now
-                          and lower(b) = :branchLower
+                          and b = :branchCode
                           and d.minCgpa <= :cgpa
                           and d.maxActiveBacklogs >= :activeBacklogs
+                          and (d.eligibleGraduationYears is empty
+                               or :graduationYear member of d.eligibleGraduationYears)
                         """, PlacementDrive.class)
                 .setParameter("open", DriveStatus.OPEN)
                 .setParameter("verified", CompanyVerificationStatus.VERIFIED)
                 .setParameter("now", now)
-                .setParameter("branchLower", authoritativeBranch.trim().toLowerCase(Locale.ROOT))
-                .setParameter("cgpa", student.getCgpa() != null ? student.getCgpa() : BigDecimal.ZERO)
-                .setParameter("activeBacklogs", student.getActiveBacklogs() != null ? student.getActiveBacklogs() : 0)
+                .setParameter("branchCode", authoritativeBranch.trim().toUpperCase(Locale.ROOT))
+                .setParameter("cgpa", student.getCgpa())
+                .setParameter("activeBacklogs", student.getActiveBacklogs())
+                .setParameter("graduationYear", student.getGraduationYear())
                 .getResultList();
+    }
+
+    /**
+     * Loads only eligible candidate drive IDs without hydrating full PlacementDrive, Company, or User entities.
+     */
+    public List<Long> findCandidateOpenDriveIdsForEligibility(
+            Student student,
+            String authoritativeBranch,
+            LocalDateTime now
+    ) {
+        if (authoritativeBranch == null
+                || authoritativeBranch.isBlank()
+                || student.getGraduationYear() == null
+                || student.getCgpa() == null
+                || student.getActiveBacklogs() == null) {
+            return List.of();
+        }
+        return entityManager.createQuery("""
+                        select distinct d.id
+                        from PlacementDrive d
+                        join d.company c
+                        join c.user cu
+                        join d.eligibleBranches b
+                        where d.status = :open
+                          and c.verificationStatus = :verified
+                          and cu.enabled = true
+                          and d.applicationOpeningDate <= :now
+                          and d.applicationClosingDate >= :now
+                          and b = :branchCode
+                          and d.minCgpa <= :cgpa
+                          and d.maxActiveBacklogs >= :activeBacklogs
+                          and (d.eligibleGraduationYears is empty
+                               or :graduationYear member of d.eligibleGraduationYears)
+                        """, Long.class)
+                .setParameter("open", DriveStatus.OPEN)
+                .setParameter("verified", CompanyVerificationStatus.VERIFIED)
+                .setParameter("now", now)
+                .setParameter("branchCode", authoritativeBranch.trim().toUpperCase(Locale.ROOT))
+                .setParameter("cgpa", student.getCgpa())
+                .setParameter("activeBacklogs", student.getActiveBacklogs())
+                .setParameter("graduationYear", student.getGraduationYear())
+                .getResultList();
+    }
+
+    /**
+     * Fetches required skill tokens for candidate drives in one scalar tuple query without entity hydration.
+     */
+    public Map<Long, List<String>> findRequiredSkillsByDriveIds(Collection<Long> driveIds) {
+        if (driveIds == null || driveIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Tuple> rows = entityManager.createQuery("""
+                        select d.id, rs
+                        from PlacementDrive d
+                        join d.requiredSkills rs
+                        where d.id in :driveIds
+                        """, Tuple.class)
+                .setParameter("driveIds", driveIds)
+                .getResultList();
+
+        Map<Long, List<String>> skillsByDriveId = new LinkedHashMap<>();
+        for (Tuple row : rows) {
+            Long driveId = row.get(0, Long.class);
+            String skill = row.get(1, String.class);
+            if (driveId != null && skill != null && !skill.isBlank()) {
+                skillsByDriveId.computeIfAbsent(driveId, k -> new ArrayList<>()).add(skill);
+            }
+        }
+        return skillsByDriveId;
     }
 
     public List<RecentApplicationItem> findRecentApplicationsForStudent(Long studentId, int limit) {
@@ -658,8 +857,10 @@ public class DashboardQueryRepository {
                         select
                             count(i.id),
                             count(case when i.status in (:scheduled, :rescheduled) and i.scheduledAt > :now then 1 end),
+                            count(case when i.status in (:scheduled, :rescheduled) and i.scheduledAt <= :now then 1 end),
                             count(case when i.status = :completed then 1 end),
-                            count(case when i.status = :cancelled then 1 end)
+                            count(case when i.status = :cancelled then 1 end),
+                            count(case when i.status = :noShow then 1 end)
                         from Interview i
                         where i.application.drive.company.id = :companyId
                         """, Tuple.class)
@@ -668,14 +869,17 @@ public class DashboardQueryRepository {
                 .setParameter("rescheduled", InterviewStatus.RESCHEDULED)
                 .setParameter("completed", InterviewStatus.COMPLETED)
                 .setParameter("cancelled", InterviewStatus.CANCELLED)
+                .setParameter("noShow", InterviewStatus.NO_SHOW)
                 .setParameter("now", now)
                 .getSingleResult();
 
         return InterviewStats.builder()
                 .totalInterviews(toLong(t.get(0)))
                 .upcomingInterviews(toLong(t.get(1)))
-                .completedInterviews(toLong(t.get(2)))
-                .cancelledInterviews(toLong(t.get(3)))
+                .overdueInterviews(toLong(t.get(2)))
+                .completedInterviews(toLong(t.get(3)))
+                .cancelledInterviews(toLong(t.get(4)))
+                .noShowInterviews(toLong(t.get(5)))
                 .build();
     }
 
@@ -689,7 +893,8 @@ public class DashboardQueryRepository {
                             count(case when o.status = :rejected then 1 end),
                             count(case when o.status = :expired
                                           or (o.status = :pending and o.offerExpiryDate <= :now) then 1 end),
-                            count(case when o.status = :withdrawn then 1 end)
+                            count(case when o.status = :withdrawn then 1 end),
+                            count(case when o.status <> :draft then 1 end)
                         from Offer o
                         where o.application.drive.company.id = :companyId
                         """, Tuple.class)
@@ -704,7 +909,8 @@ public class DashboardQueryRepository {
                 .getSingleResult();
 
         return OfferStats.builder()
-                .totalOffersIssued(toLong(t.get(0)))
+                .totalOffers(toLong(t.get(0)))
+                .totalOffersIssued(toLong(t.get(7)))
                 .draft(toLong(t.get(1)))
                 .pending(toLong(t.get(2)))
                 .accepted(toLong(t.get(3)))
@@ -712,6 +918,12 @@ public class DashboardQueryRepository {
                 .expired(toLong(t.get(5)))
                 .withdrawn(toLong(t.get(6)))
                 .build();
+    }
+
+    public record BranchStudentAggregate(
+            StudentStatistics studentStatistics,
+            long eligibleStudents
+    ) {
     }
 
     public long countDistinctSelectedCandidatesForCompany(Long companyId) {

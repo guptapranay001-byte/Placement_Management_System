@@ -36,23 +36,35 @@ public class AnalyticsService {
     @Transactional(readOnly = true)
     public PlacementAnalyticsResponse getPlacementAnalytics(AnalyticsFilter rawFilter) {
         AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
-        StudentPlacementTotals totals = analyticsQueryRepository.fetchStudentPlacementTotals(filter);
 
-        List<BranchPlacementStats> branchWise = analyticsQueryRepository.fetchPlacementGroupedByBranch(filter).stream()
-                .map(row -> BranchPlacementStats.builder()
-                        .branch(row.groupKey())
-                        .totalStudents(row.totalStudents())
-                        .eligibleStudents(row.eligibleStudents())
-                        .placedStudents(row.placedStudents())
-                        .unplacedStudents(row.unplacedStudents())
-                        .optedOutStudents(row.optedOutStudents())
-                        .placementPercentage(
-                                PackageSummaryCalculator.calculatePercentage(
-                                        row.placedStudents(), row.eligibleStudents()
-                                )
-                        )
-                        .build())
-                .toList();
+        List<GroupedPlacementRow<String>> branchRows = analyticsQueryRepository.fetchPlacementGroupedByBranch(filter);
+        long totalRegistered = 0L;
+        long totalEligible = 0L;
+        long placed = 0L;
+        long unplaced = 0L;
+        long optedOut = 0L;
+
+        List<BranchPlacementStats> branchWise = new ArrayList<>(branchRows.size());
+        for (GroupedPlacementRow<String> row : branchRows) {
+            totalRegistered += row.totalStudents();
+            totalEligible += row.eligibleStudents();
+            placed += row.placedStudents();
+            unplaced += row.unplacedStudents();
+            optedOut += row.optedOutStudents();
+            branchWise.add(BranchPlacementStats.builder()
+                    .branch(row.groupKey())
+                    .totalStudents(row.totalStudents())
+                    .eligibleStudents(row.eligibleStudents())
+                    .placedStudents(row.placedStudents())
+                    .unplacedStudents(row.unplacedStudents())
+                    .optedOutStudents(row.optedOutStudents())
+                    .placementPercentage(
+                            PackageSummaryCalculator.calculatePercentage(
+                                    row.placedStudents(), row.eligibleStudents()
+                            )
+                    )
+                    .build());
+        }
 
         List<GraduationYearPlacementStats> yearWise = analyticsQueryRepository
                 .fetchPlacementGroupedByGraduationYear(filter).stream()
@@ -72,13 +84,13 @@ public class AnalyticsService {
                 .toList();
 
         return PlacementAnalyticsResponse.builder()
-                .totalRegisteredStudents(totals.totalRegistered())
-                .totalEligibleStudents(totals.totalEligible())
-                .placedStudents(totals.placed())
-                .unplacedStudents(totals.unplaced())
-                .optedOutStudents(totals.optedOut())
+                .totalRegisteredStudents(totalRegistered)
+                .totalEligibleStudents(totalEligible)
+                .placedStudents(placed)
+                .unplacedStudents(unplaced)
+                .optedOutStudents(optedOut)
                 .overallPlacementPercentage(
-                        PackageSummaryCalculator.calculatePercentage(totals.placed(), totals.totalEligible())
+                        PackageSummaryCalculator.calculatePercentage(placed, totalEligible)
                 )
                 .branchWisePlacement(branchWise)
                 .graduationYearWisePlacement(yearWise)
@@ -111,6 +123,9 @@ public class AnalyticsService {
                     CompanyOfferAggregateRow offer = offerMetrics.getOrDefault(
                             company.companyId(), new CompanyOfferAggregateRow(0L, 0L)
                     );
+                    long conversionNumerator = app.cohortAcceptedOffers() >= 0
+                            ? app.cohortAcceptedOffers()
+                            : Math.min(offer.offersAccepted(), app.applicationsReceived());
                     return CompanyAnalyticsResponse.builder()
                             .companyId(company.companyId())
                             .companyName(company.companyName())
@@ -121,7 +136,7 @@ public class AnalyticsService {
                             .offersAccepted(offer.offersAccepted())
                             .hiringConversionRate(
                                     PackageSummaryCalculator.calculatePercentage(
-                                            offer.offersAccepted(), app.applicationsReceived()
+                                            conversionNumerator, app.applicationsReceived()
                                     )
                             )
                             .build();
@@ -134,8 +149,16 @@ public class AnalyticsService {
     @Transactional(readOnly = true)
     public PackageAnalyticsResponse getPackageAnalytics(AnalyticsFilter rawFilter) {
         AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
-        List<BigDecimal> packagesAsc = analyticsQueryRepository.fetchFilteredStudentMaxAcceptedPackages(filter);
-        long acceptedOffersCount = analyticsQueryRepository.countFilteredAcceptedOffers(filter);
+        List<StudentPackageAggregateRow> rows = analyticsQueryRepository.fetchFilteredStudentPackageAggregates(filter);
+        List<BigDecimal> packagesAsc = new ArrayList<>(rows.size());
+        long acceptedOffersCount = 0L;
+        for (StudentPackageAggregateRow row : rows) {
+            acceptedOffersCount += row.acceptedOffersCount();
+            if (row.maxCtcLpa() != null) {
+                packagesAsc.add(row.maxCtcLpa());
+            }
+        }
+        packagesAsc.sort(Comparator.naturalOrder());
         PackageSummaryCalculator.PackageStats stats = PackageSummaryCalculator.summarizeAscending(packagesAsc);
 
         return PackageAnalyticsResponse.builder()

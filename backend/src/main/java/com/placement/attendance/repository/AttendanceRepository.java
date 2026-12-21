@@ -18,7 +18,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-public interface AttendanceRepository extends JpaRepository<Attendance, Long>, JpaSpecificationExecutor<Attendance> {
+public interface AttendanceRepository
+        extends JpaRepository<Attendance, Long>, JpaSpecificationExecutor<Attendance>, AttendanceRepositoryCustom {
 
     @Override
     @EntityGraph(attributePaths = {

@@ -119,8 +119,7 @@ public class InterviewService {
                 applicationId, studentId, driveId, companyId, status, interviewType, interviewMode,
                 scheduledFrom, scheduledTo, search
         );
-        Page<InterviewSummaryResponse> page = interviewRepository.findAll(spec, pageable)
-                .map(interview -> interviewMapper.toSummaryResponse(interview, true));
+        Page<InterviewSummaryResponse> page = interviewRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
     }
 
@@ -196,8 +195,7 @@ public class InterviewService {
                 company.getId(), applicationId, driveId, status, interviewType, interviewMode,
                 scheduledFrom, scheduledTo, search
         );
-        Page<InterviewSummaryResponse> page = interviewRepository.findAll(spec, pageable)
-                .map(interview -> interviewMapper.toSummaryResponse(interview, true));
+        Page<InterviewSummaryResponse> page = interviewRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
     }
 
@@ -260,8 +258,7 @@ public class InterviewService {
         Specification<Interview> spec = InterviewSpecifications.filterForStudent(
                 student.getId(), status, interviewType, interviewMode
         );
-        Page<InterviewSummaryResponse> page = interviewRepository.findAll(spec, pageable)
-                .map(interview -> interviewMapper.toSummaryResponse(interview, false));
+        Page<InterviewSummaryResponse> page = interviewRepository.findSummaryPage(spec, pageable, false);
         return PagedResponse.from(page);
     }
 

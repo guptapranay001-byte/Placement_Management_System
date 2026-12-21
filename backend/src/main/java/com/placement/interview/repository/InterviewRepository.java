@@ -18,7 +18,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-public interface InterviewRepository extends JpaRepository<Interview, Long>, JpaSpecificationExecutor<Interview> {
+public interface InterviewRepository
+        extends JpaRepository<Interview, Long>, JpaSpecificationExecutor<Interview>, InterviewRepositoryCustom {
 
     @Override
     @EntityGraph(attributePaths = {

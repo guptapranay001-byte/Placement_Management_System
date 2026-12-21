@@ -20,7 +20,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-public interface OfferRepository extends JpaRepository<Offer, Long>, JpaSpecificationExecutor<Offer> {
+public interface OfferRepository
+        extends JpaRepository<Offer, Long>, JpaSpecificationExecutor<Offer>, OfferRepositoryCustom {
 
     @Override
     @EntityGraph(attributePaths = {

@@ -103,8 +103,21 @@ export default function Reports() {
   const [exportingCsv, setExportingCsv] = useState(false);
   const [exportFeedback, setExportFeedback] = useState('');
 
-  // Populate reference dropdown lists once
+  const loadAdminSummary = useCallback(async () => {
+    try {
+      const dashData = await dashboardService.getAdminDashboard();
+      setDashboardSummary({ data: dashData, error: '' });
+    } catch (err) {
+      setDashboardSummary({
+        data: null,
+        error: parseApiError(err, 'Partner verification summary unavailable').message,
+      });
+    }
+  }, []);
+
+  // Populate reference dropdown lists and unfiltered admin verification summary once on mount
   useEffect(() => {
+    loadAdminSummary();
     Promise.allSettled([
       fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
       fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
@@ -119,7 +132,7 @@ export default function Reports() {
         setDriveOptions(drRes.value || []);
       }
     });
-  }, []);
+  }, [loadAdminSummary]);
 
   const loadAnalyticsSections = useCallback(
     async (activeFilterObj) => {
@@ -130,9 +143,8 @@ export default function Reports() {
       setApplicationState((prev) => ({ ...prev, loading: true, error: '' }));
       setTrendState((prev) => ({ ...prev, loading: true, error: '' }));
 
-      const [placementRes, dashRes, pkgRes, appRes, trendRes] = await Promise.allSettled([
+      const [placementRes, pkgRes, appRes, trendRes] = await Promise.allSettled([
         analyticsService.getPlacementAnalytics(queryParams),
-        dashboardService.getAdminDashboard(),
         analyticsService.getPackageAnalytics(queryParams),
         analyticsService.getApplicationAnalytics(queryParams),
         analyticsService.getRecruitmentTrends(queryParams),
@@ -159,15 +171,6 @@ export default function Reports() {
           data: null,
           loading: false,
           error: parseApiError(placementRes.reason, 'Failed to fetch placement analytics').message,
-        });
-      }
-
-      if (dashRes.status === 'fulfilled') {
-        setDashboardSummary({ data: dashRes.value, error: '' });
-      } else {
-        setDashboardSummary({
-          data: null,
-          error: parseApiError(dashRes.reason, 'Partner verification summary unavailable').message,
         });
       }
 
@@ -284,6 +287,7 @@ export default function Reports() {
 
   const handleRefreshAll = () => {
     setExportFeedback('');
+    loadAdminSummary();
     loadAnalyticsSections(appliedFilters);
     loadCompanySection(appliedFilters, companyPage, companySort);
   };
@@ -460,8 +464,11 @@ export default function Reports() {
         iconColor="text-blue-700"
         title="A. Placement Overview"
         subtitle={
-          appliedFilters.companyId || appliedFilters.driveId
-            ? 'Cohort totals filter by branch, graduation year, and student registration date range (company/drive filters scope funnel, package, application, and trend sections).'
+          appliedFilters.companyId ||
+          appliedFilters.driveId ||
+          appliedFilters.dateFrom ||
+          appliedFilters.dateTo
+            ? 'Placement outcomes scoped to students with matching applications, interviews, or offers under the active company, drive, and date filters.'
             : 'Registered, eligible, placed, unplaced, and opted-out breakdown across branches and graduation years.'
         }
         rightSlot={
