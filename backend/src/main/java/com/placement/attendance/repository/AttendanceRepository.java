@@ -1,5 +1,6 @@
 package com.placement.attendance.repository;
 
+import com.placement.application.entity.ApplicationStatus;
 import com.placement.attendance.entity.Attendance;
 import com.placement.attendance.entity.AttendanceStatus;
 import jakarta.persistence.Tuple;
@@ -24,6 +25,7 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long>, J
             "application",
             "application.student",
             "application.student.user",
+            "application.student.academicRecord",
             "application.drive",
             "application.drive.company",
             "markedBy"
@@ -34,6 +36,7 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long>, J
             "application",
             "application.student",
             "application.student.user",
+            "application.student.academicRecord",
             "application.drive",
             "application.drive.company",
             "markedBy"
@@ -54,11 +57,13 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long>, J
             from Application a
             left join Attendance att on att.application.id = a.id
             where a.drive.id = :driveId
+              and a.status not in :excludedStatuses
             """)
     Tuple fetchDriveAttendanceCounts(
             @Param("driveId") Long driveId,
             @Param("present") AttendanceStatus present,
-            @Param("absent") AttendanceStatus absent
+            @Param("absent") AttendanceStatus absent,
+            @Param("excludedStatuses") Collection<ApplicationStatus> excludedStatuses
     );
 
     @Query("""
@@ -70,10 +75,12 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long>, J
             from Application a
             left join Attendance att on att.application.id = a.id
             where a.student.id = :studentId
+              and a.status not in :excludedStatuses
             """)
     Tuple fetchStudentAttendanceCounts(
             @Param("studentId") Long studentId,
             @Param("present") AttendanceStatus present,
-            @Param("absent") AttendanceStatus absent
+            @Param("absent") AttendanceStatus absent,
+            @Param("excludedStatuses") Collection<ApplicationStatus> excludedStatuses
     );
 }

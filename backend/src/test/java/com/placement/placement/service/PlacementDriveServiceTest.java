@@ -1,9 +1,11 @@
 package com.placement.placement.service;
 
+import com.placement.application.repository.ApplicationRepository;
 import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.common.exception.BadRequestException;
+import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.company.entity.Company;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
@@ -53,6 +56,8 @@ class PlacementDriveServiceTest {
     private StudentRepository studentRepository;
     @Mock
     private AdminScopeResolver adminScopeResolver;
+    @Mock
+    private ApplicationRepository applicationRepository;
 
     private BranchAccessService branchAccessService;
     private PlacementDriveMapper driveMapper;
@@ -69,7 +74,13 @@ class PlacementDriveServiceTest {
         driveMapper = new PlacementDriveMapper();
         eligibilityCalculator = new DriveEligibilityCalculator();
         driveService = new PlacementDriveService(
-                driveRepository, companyRepository, studentRepository, driveMapper, eligibilityCalculator, branchAccessService
+                driveRepository,
+                companyRepository,
+                studentRepository,
+                driveMapper,
+                eligibilityCalculator,
+                branchAccessService,
+                applicationRepository
         );
         superScope = new AdminScope(1L, UserRole.SUPER_ADMIN, null);
         cseBranchScope = new AdminScope(2L, UserRole.BRANCH_ADMIN, DepartmentBranch.CSE);
@@ -95,6 +106,7 @@ class PlacementDriveServiceTest {
         request.setEligibleBranches(List.of("CSE", "cse", " IT "));
         request.setRequiredSkills(List.of("Java", "java", "Spring Boot"));
 
+        when(companyRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(verifiedCompany));
         when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
         when(driveRepository.save(any(PlacementDrive.class))).thenAnswer(inv -> {
             PlacementDrive d = inv.getArgument(0);
@@ -103,6 +115,11 @@ class PlacementDriveServiceTest {
         });
 
         PlacementDriveResponse response = driveService.createDrive(request);
+
+        InOrder createOrder = inOrder(companyRepository, driveRepository);
+        createOrder.verify(companyRepository).findByIdForUpdate(5L);
+        createOrder.verify(companyRepository).findDetailedById(5L);
+        createOrder.verify(driveRepository).save(any(PlacementDrive.class));
 
         ArgumentCaptor<PlacementDrive> captor = ArgumentCaptor.forClass(PlacementDrive.class);
         verify(driveRepository).save(captor.capture());
@@ -116,6 +133,7 @@ class PlacementDriveServiceTest {
     @Test
     void createDrive_rejectsUnverifiedCompany() {
         verifiedCompany.setVerificationStatus(CompanyVerificationStatus.PENDING);
+        when(companyRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(verifiedCompany));
         when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
 
         assertThatThrownBy(() -> driveService.createDrive(buildValidDriveRequest()))
@@ -125,6 +143,7 @@ class PlacementDriveServiceTest {
 
     @Test
     void createDrive_rejectsInvalidDatesAndInvalidSalaryAndInvalidInitialStatus() {
+        when(companyRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(verifiedCompany));
         when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
 
         PlacementDriveRequest badDates = buildValidDriveRequest();
@@ -290,16 +309,51 @@ class PlacementDriveServiceTest {
 
     @Test
     void deleteDrive_throwsWhenNotFound() {
-        when(driveRepository.findById(404L)).thenReturn(Optional.empty());
+        when(driveRepository.lockById(404L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> driveService.deleteDrive(404L))
                 .isInstanceOf(ResourceNotFoundException.class);
+        verifyNoInteractions(applicationRepository);
+    }
+
+    @Test
+    void deleteDrive_rejectsWithConflictWhenApplicationsExistAfterLock() {
+        PlacementDrive drive = new PlacementDrive();
+        drive.setId(55L);
+        when(driveRepository.lockById(55L)).thenReturn(Optional.of(drive));
+        when(applicationRepository.existsByDriveId(55L)).thenReturn(true);
+
+        assertThatThrownBy(() -> driveService.deleteDrive(55L))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Cannot delete placement drive because applications exist");
+
+        InOrder inOrder = inOrder(driveRepository, applicationRepository);
+        inOrder.verify(driveRepository).lockById(55L);
+        inOrder.verify(applicationRepository).existsByDriveId(55L);
+        verify(driveRepository, never()).delete(any(PlacementDrive.class));
+    }
+
+    @Test
+    void deleteDrive_deletesAndFlushesWhenNoApplicationsExist() {
+        PlacementDrive drive = new PlacementDrive();
+        drive.setId(55L);
+        when(driveRepository.lockById(55L)).thenReturn(Optional.of(drive));
+        when(applicationRepository.existsByDriveId(55L)).thenReturn(false);
+
+        driveService.deleteDrive(55L);
+
+        InOrder inOrder = inOrder(driveRepository, applicationRepository);
+        inOrder.verify(driveRepository).lockById(55L);
+        inOrder.verify(applicationRepository).existsByDriveId(55L);
+        inOrder.verify(driveRepository).delete(drive);
+        inOrder.verify(driveRepository).flush();
     }
 
     @Test
     void createDrive_acceptsAllEightOfficialBranchesAndKeepsCseCsaiIndependent() {
         PlacementDriveRequest request = buildValidDriveRequest();
         request.setEligibleBranches(List.of("cse", "IT", "csai", "ME", "CE", "EE", "aids", "ECE", "CSE"));
+        when(companyRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(verifiedCompany));
         when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
         when(driveRepository.save(any(PlacementDrive.class))).thenAnswer(inv -> {
             PlacementDrive d = inv.getArgument(0);
@@ -315,6 +369,7 @@ class PlacementDriveServiceTest {
 
     @Test
     void createDrive_rejectsAiAndUnsupportedBranchCodes() {
+        when(companyRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(verifiedCompany));
         when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
 
         PlacementDriveRequest aiRequest = buildValidDriveRequest();
@@ -333,6 +388,7 @@ class PlacementDriveServiceTest {
     @Test
     void createAndOpenDrive_rejectsDisabledVerifiedCompanyAccount() {
         verifiedCompany.getUser().setEnabled(false);
+        when(companyRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(verifiedCompany));
         when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
 
         assertThatThrownBy(() -> driveService.createDrive(buildValidDriveRequest()))
@@ -353,6 +409,38 @@ class PlacementDriveServiceTest {
         assertThatThrownBy(() -> driveService.updateDriveStatus(55L, openReq))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Disabled company accounts");
+    }
+
+    @Test
+    void updateDrive_locksTargetCompanyBeforeReloadingAndThrowsWhenMissing() {
+        PlacementDrive existingDrive = new PlacementDrive();
+        existingDrive.setId(55L);
+        existingDrive.setCompany(verifiedCompany);
+        existingDrive.setStatus(DriveStatus.DRAFT);
+        existingDrive.setApplicationOpeningDate(LocalDateTime.now().minusHours(1));
+        existingDrive.setApplicationClosingDate(LocalDateTime.now().plusDays(5));
+
+        when(driveRepository.findDetailedById(55L)).thenReturn(Optional.of(existingDrive));
+        when(companyRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(verifiedCompany));
+        when(companyRepository.findDetailedById(5L)).thenReturn(Optional.of(verifiedCompany));
+        when(driveRepository.save(any(PlacementDrive.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        PlacementDriveRequest updateReq = buildValidDriveRequest();
+        driveService.updateDrive(55L, updateReq);
+
+        InOrder updateOrder = inOrder(companyRepository, driveRepository);
+        updateOrder.verify(companyRepository).findByIdForUpdate(5L);
+        updateOrder.verify(companyRepository).findDetailedById(5L);
+        updateOrder.verify(driveRepository).save(existingDrive);
+
+        PlacementDriveRequest missingCompanyReq = buildValidDriveRequest();
+        missingCompanyReq.setCompanyId(404L);
+        when(companyRepository.findByIdForUpdate(404L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> driveService.updateDrive(55L, missingCompanyReq))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("404");
+        verify(companyRepository, never()).findDetailedById(404L);
     }
 
     @Test

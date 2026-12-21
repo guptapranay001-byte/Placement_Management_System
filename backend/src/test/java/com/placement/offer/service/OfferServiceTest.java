@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -310,13 +311,19 @@ class OfferServiceTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("EXPIRED");
 
-        // 3. After expiry: scheduler bulk-expires overdue PENDING rows using Clock timestamp
+        // 3. After expiry: scheduler locks overdue PENDING rows and expires them using Clock timestamp
         LocalDateTime afterExpiry = exactDeadline.plusMinutes(5);
         mutableClock.setLocalDateTime(afterExpiry);
-        when(offerRepository.expireOverduePendingOffers(afterExpiry)).thenReturn(1);
+        when(offerRepository.findPendingOfferIdsDueForExpiry(afterExpiry)).thenReturn(List.of(900L));
+        when(offerRepository.findDetailedById(900L)).thenReturn(Optional.of(offer));
+        when(offerRepository.saveAndFlush(any(Offer.class))).thenAnswer(inv -> inv.getArgument(0));
         OfferExpiryScheduler scheduler = new OfferExpiryScheduler(offerService);
         scheduler.expireOverdueOffers();
-        verify(offerRepository).expireOverduePendingOffers(afterExpiry);
+        verify(offerRepository).findPendingOfferIdsDueForExpiry(afterExpiry);
+        verify(studentRepository, atLeastOnce()).findByIdForUpdate(100L);
+        verify(offerRepository, atLeastOnce()).lockOfferById(900L);
+        verify(eventPublisher).publishEvent(any(com.placement.notification.event.PlacementNotificationEvent.class));
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.EXPIRED);
 
         // 4. Terminal / DRAFT statuses never report EXPIRED on read even after expiry date
         Offer accepted = buildOffer(902L, OfferStatus.ACCEPTED);
@@ -355,8 +362,29 @@ class OfferServiceTest {
     }
 
     @Test
+    void expirePendingOffers_skipsOfferTransitionedBeforeLockAcquisitionWithoutEmittingExpiryEvent() {
+        LocalDateTime cutoff = now();
+        Offer accepted = buildOffer(906L, OfferStatus.ACCEPTED);
+        accepted.setOfferExpiryDate(cutoff.minusMinutes(1));
+
+        when(offerRepository.findPendingOfferIdsDueForExpiry(cutoff)).thenReturn(List.of(906L));
+        when(offerRepository.findStudentIdByOfferId(906L)).thenReturn(Optional.of(100L));
+        when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(student));
+        when(offerRepository.lockOfferById(906L)).thenReturn(Optional.of(accepted));
+        when(offerRepository.findDetailedById(906L)).thenReturn(Optional.of(accepted));
+
+        int expired = offerService.expirePendingOffers();
+
+        assertThat(expired).isZero();
+        verify(offerRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
     void offerLetterUploadReplaceValidationAndCleanup_workAtomically() throws Exception {
         Offer draft = buildOffer(900L, OfferStatus.DRAFT);
+        when(offerRepository.findStudentIdByOfferId(900L)).thenReturn(Optional.of(100L));
+        when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(student));
         when(offerRepository.lockOfferById(900L)).thenReturn(Optional.of(draft));
         when(offerRepository.findDetailedById(900L)).thenReturn(Optional.of(draft));
         when(offerRepository.saveAndFlush(any(Offer.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -364,6 +392,12 @@ class OfferServiceTest {
         MockMultipartFile spoofed = new MockMultipartFile("file", "offer.pdf", MediaType.APPLICATION_PDF_VALUE, "not pdf".getBytes());
         assertThatThrownBy(() -> offerService.uploadOfferLetterByAdmin(900L, spoofed))
                 .isInstanceOf(BadRequestException.class);
+
+        InOrder lockOrder = inOrder(offerRepository, studentRepository);
+        lockOrder.verify(offerRepository).findStudentIdByOfferId(900L);
+        lockOrder.verify(studentRepository).findByIdForUpdate(100L);
+        lockOrder.verify(offerRepository).lockOfferById(900L);
+        lockOrder.verify(offerRepository).findDetailedById(900L);
 
         MockMultipartFile oversized = new MockMultipartFile("file", "big.pdf", MediaType.APPLICATION_PDF_VALUE, new byte[2048]);
         assertThatThrownBy(() -> offerService.uploadOfferLetterByAdmin(900L, oversized))

@@ -4,13 +4,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.placement.application.dto.ApplyDriveRequest;
 import com.placement.application.dto.UpdateApplicationStatusRequest;
 import com.placement.application.entity.ApplicationStatus;
+import com.placement.application.repository.ApplicationRepository;
 import com.placement.application.service.ApplicationService;
+import com.placement.attendance.repository.AttendanceRepository;
 import com.placement.auth.dto.LoginRequest;
 import com.placement.auth.dto.RegisterRequest;
 import com.placement.auth.dto.VerifyEmailRequest;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.auth.repository.EmailVerificationOtpRepository;
+import com.placement.auth.repository.RefreshTokenRepository;
 import com.placement.auth.repository.UserRepository;
+import com.placement.notification.repository.NotificationAnnouncementRepository;
+import com.placement.notification.repository.NotificationRepository;
+import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.resume.repository.ResumeRepository;
+import com.placement.student.repository.StudentRepository;
 import com.placement.support.CapturingTestMailSender;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
@@ -19,9 +28,11 @@ import com.placement.company.dto.CompanyVerificationRequest;
 import com.placement.company.dto.RecruiterInfoDto;
 import com.placement.company.entity.CompanySize;
 import com.placement.company.entity.CompanyVerificationStatus;
+import com.placement.company.repository.CompanyRepository;
 import com.placement.interview.dto.ScheduleInterviewRequest;
 import com.placement.interview.entity.InterviewMode;
 import com.placement.interview.entity.InterviewType;
+import com.placement.interview.repository.InterviewRepository;
 import com.placement.interview.service.InterviewService;
 import com.placement.offer.dto.CreateOfferRequest;
 import com.placement.offer.dto.OfferResponse;
@@ -41,6 +52,8 @@ import com.placement.student.dto.StudentProfileRequest;
 import com.placement.student.dto.StudentVerificationRequest;
 import com.placement.student.dto.UpdateSkillsRequest;
 import com.placement.student.entity.VerificationStatus;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,7 +88,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @SpringBootTest
 @AutoConfigureMockMvc
-@Transactional
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
 class OfferModuleIntegrationTest {
 
     @TempDir
@@ -117,6 +130,60 @@ class OfferModuleIntegrationTest {
     private PasswordEncoder passwordEncoder;
     @Autowired
     private CapturingTestMailSender capturingTestMailSender;
+    @Autowired
+    private AttendanceRepository attendanceRepository;
+    @Autowired
+    private NotificationRepository notificationRepository;
+    @Autowired
+    private NotificationAnnouncementRepository announcementRepository;
+    @Autowired
+    private InterviewRepository interviewRepository;
+    @Autowired
+    private ApplicationRepository applicationRepository;
+    @Autowired
+    private ResumeRepository resumeRepository;
+    @Autowired
+    private PlacementDriveRepository driveRepository;
+    @Autowired
+    private CompanyRepository companyRepository;
+    @Autowired
+    private StudentRepository studentRepository;
+    @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
+    @Autowired
+    private EmailVerificationOtpRepository otpRepository;
+
+    @BeforeEach
+    @AfterEach
+    void cleanDbAndStorage() throws Exception {
+        attendanceRepository.deleteAllInBatch();
+        notificationRepository.deleteAllInBatch();
+        announcementRepository.deleteAllInBatch();
+        offerRepository.deleteAllInBatch();
+        interviewRepository.deleteAllInBatch();
+        applicationRepository.deleteAllInBatch();
+        resumeRepository.deleteAllInBatch();
+        driveRepository.deleteAllInBatch();
+        companyRepository.deleteAllInBatch();
+        studentRepository.deleteAllInBatch();
+        refreshTokenRepository.deleteAllInBatch();
+        otpRepository.deleteAllInBatch();
+        userRepository.deleteAllInBatch();
+        capturingTestMailSender.clear();
+
+        if (Files.exists(tempLetterStorage)) {
+            try (var walk = Files.walk(tempLetterStorage)) {
+                walk.filter(p -> !p.equals(tempLetterStorage))
+                        .sorted((a, b) -> b.compareTo(a))
+                        .forEach(p -> {
+                            try {
+                                Files.deleteIfExists(p);
+                            } catch (Exception ignored) {
+                            }
+                        });
+            }
+        }
+    }
 
     @Test
     void offerLifecycle_enforcesSelectionLettersIsolationPolicyAndPlacementStatusEndToEnd() throws Exception {

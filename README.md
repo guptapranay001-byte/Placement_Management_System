@@ -49,7 +49,7 @@ Major user roles: `SUPER_ADMIN`, `BRANCH_ADMIN`, `STUDENT`, and `COMPANY`.
 | :--- | :--- |
 | **`SUPER_ADMIN`** | Create and manage `BRANCH_ADMIN` accounts (`/api/v1/admin/users`); create/manage/verify/delete students across all 8 branches; manage/verify/activate/deactivate companies; create/edit/publish/close/delete placement drives with multi-branch selection; oversee applications, interviews, offers, attendance, announcements, notifications, dashboards, and analytics reports |
 | **`BRANCH_ADMIN`** | Branch-scoped student management (list, create, edit, verification status, placement status, and same-branch student resume viewing/downloading; deletion remains `SUPER_ADMIN`-only); read-only branch-scoped placement drive listing & details; branch-scoped dashboard; notifications |
-| **`STUDENT`** | Institutional email registration (`@jecrc.ac.in`), portal login, profile & academic record management, versioned PDF resume management, branch-scoped open placement drives, direct drive details, live eligibility evaluation, application submission/tracking/withdrawal, interviews, offers, attendance, preparation resources, and notifications |
+| **`STUDENT`** | Institutional email registration (`@jecrc.ac.in`), portal login, profile & academic record management, versioned PDF resume management, branch-scoped open placement drives, direct drive details, live eligibility evaluation, application submission/tracking/withdrawal, interviews, offers, attendance, and notifications |
 | **`COMPANY`** | Company registration and portal login, company profile & recruiter information management, viewing drive applicants, updating application review statuses, scheduling interviews & submitting evaluation feedback, releasing offers & uploading offer letters, company dashboard, and notifications |
 
 ---
@@ -94,7 +94,6 @@ Placement_Management_System_HCL/
 │       │   ├── notification/   # In-app notifications & announcements
 │       │   ├── offer/          # Job offers, PDF offer letters & expiry scheduler
 │       │   ├── placement/      # Placement drives, eligibility & auto-closure scheduler
-│       │   ├── preparation/    # Student preparation resources
 │       │   ├── resume/         # Versioned PDF resume storage
 │       │   ├── security/       # UserPrincipal, AdminScopeResolver, BranchAccessService
 │       │   └── student/        # Student profiles, academics & verification
@@ -170,8 +169,9 @@ For full environment variable reference and optional SMTP / Admin bootstrap conf
 
 ### Start Backend (`http://localhost:8080`)
 ```bash
-mvn -f backend/pom.xml spring-boot:run -Dspring-boot.run.arguments="--spring.jpa.hibernate.ddl-auto=validate"
+mvn -f backend/pom.xml spring-boot:run
 ```
+`application.properties` defaults to `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}` so startup validates entity mappings against MySQL without modifying schema.
 
 ### Start Frontend (`http://localhost:5173`)
 ```bash
@@ -202,7 +202,8 @@ npm --prefix frontend run build
   * `phase1_branch_reconciliation.sql`
   * `phase2_admin_hierarchy.sql` & `phase2_admin_hierarchy_rollback.sql`
   * `phase3_branch_ai_to_aids.sql` & `phase3_branch_ai_to_aids_rollback.sql`
-* **Safe Workflow**: Always take a `mysqldump` backup before running migrations, validate schema with `--spring.jpa.hibernate.ddl-auto=validate`, and never run unreviewed destructive DDL on live data.
+  * `phase7b_pt014_indexes.sql` & `phase7b_pt014_indexes_rollback.sql`
+* **Safe Workflow**: `application.properties` defaults to `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}`. All schema, constraint, and index changes must use reviewed, versioned SQL migrations after a `mysqldump` backup—not Hibernate `ddl-auto=update`. Never run unreviewed destructive DDL on live data.
 
 ---
 

@@ -1,6 +1,8 @@
 package com.placement.resume;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.placement.application.repository.ApplicationRepository;
+import com.placement.attendance.repository.AttendanceRepository;
 import com.placement.auth.dto.LoginRequest;
 import com.placement.auth.dto.RegisterRequest;
 import com.placement.auth.dto.VerifyEmailRequest;
@@ -8,10 +10,22 @@ import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.auth.repository.EmailVerificationOtpRepository;
+import com.placement.auth.repository.RefreshTokenRepository;
 import com.placement.auth.repository.UserRepository;
+import com.placement.company.repository.CompanyRepository;
+import com.placement.interview.repository.InterviewRepository;
+import com.placement.notification.repository.NotificationAnnouncementRepository;
+import com.placement.notification.repository.NotificationRepository;
+import com.placement.offer.repository.OfferRepository;
+import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.resume.repository.ResumeRepository;
+import com.placement.student.repository.StudentRepository;
 import com.placement.support.CapturingTestMailSender;
 import com.placement.student.dto.AcademicDetailsDto;
 import com.placement.student.dto.StudentProfileRequest;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +40,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -40,7 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @SpringBootTest
 @AutoConfigureMockMvc
-@Transactional
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
 class ResumeModuleIntegrationTest {
 
     @TempDir
@@ -74,6 +89,62 @@ class ResumeModuleIntegrationTest {
 
     @Autowired
     private CapturingTestMailSender capturingTestMailSender;
+    @Autowired
+    private AttendanceRepository attendanceRepository;
+    @Autowired
+    private NotificationRepository notificationRepository;
+    @Autowired
+    private NotificationAnnouncementRepository announcementRepository;
+    @Autowired
+    private OfferRepository offerRepository;
+    @Autowired
+    private InterviewRepository interviewRepository;
+    @Autowired
+    private ApplicationRepository applicationRepository;
+    @Autowired
+    private ResumeRepository resumeRepository;
+    @Autowired
+    private PlacementDriveRepository driveRepository;
+    @Autowired
+    private CompanyRepository companyRepository;
+    @Autowired
+    private StudentRepository studentRepository;
+    @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
+    @Autowired
+    private EmailVerificationOtpRepository otpRepository;
+
+    @BeforeEach
+    @AfterEach
+    void cleanDbAndStorage() throws Exception {
+        attendanceRepository.deleteAllInBatch();
+        notificationRepository.deleteAllInBatch();
+        announcementRepository.deleteAllInBatch();
+        offerRepository.deleteAllInBatch();
+        interviewRepository.deleteAllInBatch();
+        applicationRepository.deleteAllInBatch();
+        resumeRepository.deleteAllInBatch();
+        driveRepository.deleteAllInBatch();
+        companyRepository.deleteAllInBatch();
+        studentRepository.deleteAllInBatch();
+        refreshTokenRepository.deleteAllInBatch();
+        otpRepository.deleteAllInBatch();
+        userRepository.deleteAllInBatch();
+        capturingTestMailSender.clear();
+
+        if (Files.exists(tempResumeStorage)) {
+            try (var walk = Files.walk(tempResumeStorage)) {
+                walk.filter(p -> !p.equals(tempResumeStorage))
+                        .sorted((a, b) -> b.compareTo(a))
+                        .forEach(p -> {
+                            try {
+                                Files.deleteIfExists(p);
+                            } catch (Exception ignored) {
+                            }
+                        });
+            }
+        }
+    }
 
     @Test
     void resumeUploadReplaceDownloadVersionHistoryIsolationAndDelete_succeedsEndToEnd() throws Exception {

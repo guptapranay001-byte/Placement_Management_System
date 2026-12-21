@@ -14,8 +14,15 @@
 | `attendance` | `attendance` *(Phase 11)* | Applicant placement drive attendance (`PRESENT`/`ABSENT`), unique `application_id` constraint, optional admin remarks, and authenticated `marked_by_user_id` audit trail |
 | `interview` | `interviews` *(Phase 7)* | Interview rounds (`ONLINE`/`OFFLINE`), schedules, interviewer contact, status lifecycle, internal remarks, and embedded structured evaluation feedback |
 | `notification` | `notifications`, `notification_announcements` *(Phase 9)* | Per-user event notifications (`APPLICATION_*`, `INTERVIEW_*`, `OFFER_*`, announcements) with per-recipient idempotency `(recipient_user_id, event_key)`, read/unread timestamps, navigation `action_url`, and admin announcement audit history |
-| `preparation` | `preparation_resources`, `preparation_progress` | Curated study materials and per-student completion status |
 | `dashboard` | *(read-only JPQL projections, Phase 10)* | Aggregates KPIs, funnels, CTC distributions, and monthly trends across `students`, `companies`, `placement_drives`, `applications`, `interviews`, `offers`, and `notifications` without duplicate tables |
+
+---
+
+## Schema Management & Migrations
+
+- Default runtime configuration (`application.properties`) sets `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}`.
+- Schema and index updates must be authored and reviewed as versioned SQL scripts in [`database/migrations/`](../database/migrations) rather than applied automatically by Hibernate (`ddl-auto=update`).
+- Referential integrity uses restrictive foreign keys across placement history (`students`, `companies`, `placement_drives`, `applications`, `interviews`, `offers`, `attendance`), with `ON DELETE SET NULL` reserved for `applications.resume_id -> resumes(id)`.
 
 ---
 
@@ -48,7 +55,7 @@ No new tables are created for Phase 10; `DashboardQueryRepository` and `Analytic
   - `created_by_user_id` -> `users.id` (`ManyToOne`, Admin author)
   - Stores broadcast metadata (`title`, `message`, `notification_type`, `target_roles`, optional `action_url`, resolved `recipient_count`, `created_at`).
 - **`notifications`**:
-  - `recipient_user_id` -> `users.id` (`ManyToOne`, `ON DELETE CASCADE`) — each row belongs to exactly one recipient user.
-  - `announcement_id` -> `notification_announcements.id` (`ManyToOne`, nullable, `ON DELETE SET NULL`).
+  - `recipient_user_id` -> `users.id` (`ManyToOne`, restrictive FK — accounts are soft-disabled under PT-002) — each row belongs to exactly one recipient user.
+  - `announcement_id` -> `notification_announcements.id` (`ManyToOne`, nullable, restrictive FK).
   - Unique constraint `uk_notifications_recipient_event_key (recipient_user_id, event_key)` permits multiple recipients for one event (`event_key`) while preventing duplicate delivery per recipient on retries.
   - Indexes on `recipient_user_id`, `is_read`, `created_at`, `notification_type`, composite `(recipient_user_id, is_read, created_at)`, and `announcement_id` keep inbox queries, unread counts, bulk mark-read, and bulk read-cleanup fast without N+1 queries.

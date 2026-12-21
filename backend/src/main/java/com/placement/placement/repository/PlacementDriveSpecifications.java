@@ -7,6 +7,8 @@ import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.entity.WorkMode;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
@@ -91,23 +93,29 @@ public final class PlacementDriveSpecifications {
             predicates.add(cb.equal(root.get("employmentType"), employmentType));
         }
         if (branch != null && !branch.isBlank()) {
-            query.distinct(true);
-            Join<PlacementDrive, String> branchJoin = root.join("eligibleBranches");
-            predicates.add(cb.equal(cb.lower(branchJoin), branch.trim().toLowerCase(Locale.ROOT)));
+            String normalizedBranch = branch.trim().toUpperCase(Locale.ROOT);
+            Subquery<Integer> branchSubquery = query.subquery(Integer.class);
+            Root<PlacementDrive> branchRoot = branchSubquery.correlate(root);
+            Join<PlacementDrive, String> branchJoin = branchRoot.join("eligibleBranches");
+            branchSubquery.select(cb.literal(1))
+                    .where(cb.equal(branchJoin, normalizedBranch));
+            predicates.add(cb.exists(branchSubquery));
         }
         if (graduationYear != null) {
-            query.distinct(true);
-            Join<PlacementDrive, Integer> yearJoin = root.join("eligibleGraduationYears");
-            predicates.add(cb.equal(yearJoin, graduationYear));
+            Subquery<Integer> yearSubquery = query.subquery(Integer.class);
+            Root<PlacementDrive> yearRoot = yearSubquery.correlate(root);
+            Join<PlacementDrive, Integer> yearJoin = yearRoot.join("eligibleGraduationYears");
+            yearSubquery.select(cb.literal(1))
+                    .where(cb.equal(yearJoin, graduationYear));
+            predicates.add(cb.exists(yearSubquery));
         }
         if (search != null && !search.isBlank()) {
             String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
-            Join<Object, Object> companyJoin = root.join("company");
             predicates.add(cb.or(
                     cb.like(cb.lower(root.get("jobTitle")), pattern),
                     cb.like(cb.lower(root.get("jobLocation")), pattern),
                     cb.like(cb.lower(root.get("jobDescription")), pattern),
-                    cb.like(cb.lower(companyJoin.get("companyName")), pattern)
+                    cb.like(cb.lower(root.get("company").get("companyName")), pattern)
             ));
         }
     }

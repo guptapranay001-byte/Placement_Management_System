@@ -7,6 +7,7 @@ import com.placement.auth.service.InstitutionalEmailPolicy;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
+import com.placement.common.util.TransactionFileCleanup;
 import com.placement.resume.dto.ResumeDownloadPayload;
 import com.placement.resume.dto.ResumeResponse;
 import com.placement.resume.dto.ResumeVersionHistoryResponse;
@@ -18,8 +19,10 @@ import com.placement.student.entity.Student;
 import com.placement.student.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -40,7 +43,7 @@ public class ResumeService {
 
     @Transactional
     public ResumeResponse uploadResume(Long userId, MultipartFile file) {
-        Student student = requireStudentByUserId(userId);
+        Student student = requireLockedStudentByUserId(userId);
         if (resumeRepository.existsByStudentIdAndActiveTrue(student.getId())) {
             throw new DuplicateResourceException(
                     "An active resume already exists. Use PUT /api/v1/resumes/me to upload a new version."
@@ -51,7 +54,7 @@ public class ResumeService {
 
     @Transactional
     public ResumeResponse replaceResume(Long userId, MultipartFile file) {
-        Student student = requireStudentByUserId(userId);
+        Student student = requireLockedStudentByUserId(userId);
         if (!resumeRepository.existsByStudentIdAndActiveTrue(student.getId())) {
             throw new ResourceNotFoundException(
                     "No active resume found to replace. Use POST /api/v1/resumes/me to upload a resume first."
@@ -95,13 +98,13 @@ public class ResumeService {
 
     @Transactional
     public void deleteCurrentResumeForStudent(Long userId) {
-        Student student = requireStudentByUserId(userId);
+        Student student = requireLockedStudentByUserId(userId);
         Resume active = requireActiveResume(student.getId());
         String storageKey = active.getStorageKey();
 
         resumeRepository.delete(active);
         resumeRepository.flush();
-        storageService.deleteRequired(storageKey);
+        TransactionFileCleanup.runAfterCommit(() -> storageService.deleteRequired(storageKey));
     }
 
     @Transactional(readOnly = true)
@@ -142,8 +145,8 @@ public class ResumeService {
     @Transactional
     public void deleteAllResumesByStudentId(Long actingUserId, Long studentId) {
         branchAccessService.requireSuperAdmin(actingUserId);
-        requireStudentExists(studentId);
-        List<Resume> resumes = resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(studentId);
+        Student student = requireLockedStudentById(studentId);
+        List<Resume> resumes = resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(student.getId());
         if (resumes.isEmpty()) {
             throw new ResourceNotFoundException("No resumes found for student id: " + studentId);
         }
@@ -156,7 +159,7 @@ public class ResumeService {
         resumeRepository.flush();
 
         for (String key : keysToDelete) {
-            storageService.deleteRequired(key);
+            TransactionFileCleanup.runAfterCommit(() -> storageService.deleteRequired(key));
         }
     }
 
@@ -166,16 +169,25 @@ public class ResumeService {
             boolean deactivatePrevious
     ) {
         ResumeFileValidator.ValidatedPdf validated = fileValidator.validate(file);
-        int nextVersion = resumeRepository.findMaxVersionNumberByStudentId(student.getId()) + 1;
-        ResumeStorageService.StoredResumeFile stored = storageService.storePdf(student.getId(), validated.content());
+        Long studentId = student.getId();
+        int nextVersion = resumeRepository.findMaxVersionNumberByStudentId(studentId) + 1;
+        ResumeStorageService.StoredResumeFile stored = storageService.storePdf(studentId, validated.content());
+
+        boolean syncActive = TransactionSynchronizationManager.isSynchronizationActive();
+        if (syncActive) {
+            TransactionFileCleanup.runOnRollback(() -> storageService.deleteQuietly(stored.storageKey()));
+        }
 
         try {
+            Student managedStudent = student;
             if (deactivatePrevious) {
-                resumeRepository.deactivateActiveByStudentId(student.getId());
+                resumeRepository.deactivateActiveByStudentId(studentId);
+                // Re-fetch managed Student after bulk @Modifying(clearAutomatically = true)
+                managedStudent = requireLockedStudentById(studentId);
             }
 
             Resume resume = new Resume();
-            resume.setStudent(student);
+            resume.setStudent(managedStudent);
             resume.setOriginalFilename(validated.originalFilename());
             resume.setStorageFilename(stored.storageFilename());
             resume.setStorageKey(stored.storageKey());
@@ -186,8 +198,15 @@ public class ResumeService {
 
             Resume saved = resumeRepository.saveAndFlush(resume);
             return resumeMapper.toResponse(saved);
+        } catch (DataIntegrityViolationException ex) {
+            if (!syncActive) {
+                storageService.deleteQuietly(stored.storageKey());
+            }
+            throw new DuplicateResourceException("A concurrent resume operation conflicted. Please retry.");
         } catch (RuntimeException ex) {
-            storageService.deleteQuietly(stored.storageKey());
+            if (!syncActive) {
+                storageService.deleteQuietly(stored.storageKey());
+            }
             throw ex;
         }
     }
@@ -206,6 +225,20 @@ public class ResumeService {
         return studentRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Student profile not found for user id: " + userId
+                ));
+    }
+
+    private Student requireLockedStudentByUserId(Long userId) {
+        return studentRepository.findByUserIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Student profile not found for user id: " + userId
+                ));
+    }
+
+    private Student requireLockedStudentById(Long studentId) {
+        return studentRepository.findByIdForUpdate(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Student profile not found with id: " + studentId
                 ));
     }
 
@@ -236,12 +269,6 @@ public class ResumeService {
             }
         }
         return student.getBranch();
-    }
-
-    private void requireStudentExists(Long studentId) {
-        if (!studentRepository.existsById(studentId)) {
-            throw new ResourceNotFoundException("Student profile not found with id: " + studentId);
-        }
     }
 
     private Resume requireActiveResume(Long studentId) {

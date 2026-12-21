@@ -1,11 +1,9 @@
 package com.placement.auth.service;
 
 import com.placement.auth.dto.*;
-import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.repository.UserRepository;
-import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.exception.TokenRefreshException;
@@ -22,9 +20,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Clock;
-import java.time.LocalDateTime;
-
 /**
  * Handles user registration, credential login, JWT refresh rotation, and session logout.
  */
@@ -40,9 +35,9 @@ public class AuthService {
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;
     private final OtpService otpService;
+    private final RegistrationPersistenceService registrationPersistenceService;
     private final OtpProperties otpProperties;
     private final InstitutionalEmailProperties institutionalEmailProperties;
-    private final Clock clock;
 
     public AuthResponse register(RegisterRequest request) {
         if (request.getRole() == null || !request.getRole().isSelfRegistrable()) {
@@ -58,11 +53,13 @@ public class AuthService {
                 request.getRole(), normalizedEmail, foundationEnabled, universityEnabled
         );
 
+        String encodedPassword = passwordEncoder.encode(request.getPassword());
+
         if (request.getRole() == UserRole.STUDENT && otpProperties.isVerificationRequired()) {
             OtpService.PendingRegistrationOutcome outcome = otpService.registerPendingStudentAndSendOtp(
                     request.getFullName(),
                     normalizedEmail,
-                    passwordEncoder.encode(request.getPassword()),
+                    encodedPassword,
                     identity.institution(),
                     identity.branch()
             );
@@ -73,25 +70,16 @@ public class AuthService {
                     .build();
         }
 
-        if (userRepository.existsByEmail(normalizedEmail)) {
-            throw new DuplicateResourceException("An account with this email already exists");
-        }
-
-        User user = new User();
-        user.setFullName(request.getFullName().trim());
-        user.setEmail(normalizedEmail);
-        user.setPassword(passwordEncoder.encode(request.getPassword()));
-        user.setRole(request.getRole());
-        user.setInstitution(request.getRole() == UserRole.STUDENT ? identity.institution() : null);
-        user.setBranch(request.getRole() == UserRole.STUDENT ? identity.branch() : null);
-        user.setEnabled(true);
-        user.setEmailVerified(true);
-        if (request.getRole() == UserRole.STUDENT) {
-            user.setEmailVerifiedAt(LocalDateTime.now(clock));
-        }
-
-        User savedUser = userRepository.save(user);
-        return issueAuthTokens(savedUser);
+        RegistrationPersistenceService.DirectRegistrationOutcome outcome =
+                registrationPersistenceService.registerDirectUser(
+                        request.getFullName(),
+                        normalizedEmail,
+                        encodedPassword,
+                        request.getRole(),
+                        identity.institution(),
+                        identity.branch()
+                );
+        return buildAuthResponse(outcome.accessToken(), outcome.refreshToken(), outcome.user());
     }
 
     public EmailVerificationResponse verifyEmail(VerifyEmailRequest request) {

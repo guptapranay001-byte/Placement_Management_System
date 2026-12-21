@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at DATETIME(6) NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_users_email (email),
-  KEY idx_users_role_branch (role, branch)
+  KEY idx_users_role_branch (role, branch),
+  KEY idx_users_role_enabled_created (role, enabled, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS email_verification_otps (
@@ -41,7 +42,7 @@ CREATE TABLE IF NOT EXISTS email_verification_otps (
   updated_at DATETIME(6) NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_email_verification_otps_user (user_id),
-  CONSTRAINT fk_email_verification_otps_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  CONSTRAINT fk_email_verification_otps_user FOREIGN KEY (user_id) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -54,10 +55,12 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   PRIMARY KEY (id),
   UNIQUE KEY idx_refresh_tokens_token_hash (token_hash),
   KEY idx_refresh_tokens_user_id (user_id),
-  CONSTRAINT fk_refresh_tokens_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  KEY idx_refresh_tokens_expiry_date (expiry_date),
+  CONSTRAINT fk_refresh_tokens_user FOREIGN KEY (user_id) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 2. Student Module
+-- PT-002 guarded deletion uses restrictive foreign keys; User accounts are disabled rather than hard-deleted.
 CREATE TABLE IF NOT EXISTS students (
   id BIGINT NOT NULL AUTO_INCREMENT,
   user_id BIGINT NOT NULL,
@@ -94,7 +97,7 @@ CREATE TABLE IF NOT EXISTS students (
   KEY idx_students_branch_grad (branch, graduation_year),
   KEY idx_students_verification_status (verification_status),
   KEY idx_students_placement_status (placement_status),
-  CONSTRAINT fk_students_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  CONSTRAINT fk_students_user FOREIGN KEY (user_id) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS academic_records (
@@ -118,14 +121,14 @@ CREATE TABLE IF NOT EXISTS academic_records (
   updated_at DATETIME(6) NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_academic_records_student_id (student_id),
-  CONSTRAINT fk_academic_records_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
+  CONSTRAINT fk_academic_records_student FOREIGN KEY (student_id) REFERENCES students (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS student_skills (
   student_id BIGINT NOT NULL,
   skill_name VARCHAR(80) NOT NULL,
   PRIMARY KEY (student_id, skill_name),
-  CONSTRAINT fk_student_skills_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
+  CONSTRAINT fk_student_skills_student FOREIGN KEY (student_id) REFERENCES students (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS student_certifications (
@@ -138,7 +141,7 @@ CREATE TABLE IF NOT EXISTS student_certifications (
   credential_id VARCHAR(120) NULL,
   credential_url VARCHAR(500) NULL,
   PRIMARY KEY (student_id, sort_order),
-  CONSTRAINT fk_student_certifications_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
+  CONSTRAINT fk_student_certifications_student FOREIGN KEY (student_id) REFERENCES students (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 3. Company Module
@@ -171,7 +174,7 @@ CREATE TABLE IF NOT EXISTS companies (
   KEY idx_companies_verification_status (verification_status),
   KEY idx_companies_industry (industry),
   KEY idx_companies_location (location),
-  CONSTRAINT fk_companies_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  CONSTRAINT fk_companies_user FOREIGN KEY (user_id) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 4. Placement Module
@@ -198,30 +201,33 @@ CREATE TABLE IF NOT EXISTS placement_drives (
   PRIMARY KEY (id),
   KEY idx_drives_company_id (company_id),
   KEY idx_drives_status_window (status, application_opening_date, application_closing_date),
+  KEY idx_drives_status_closing (status, application_closing_date),
   KEY idx_drives_work_mode (work_mode),
   KEY idx_drives_employment_type (employment_type),
-  CONSTRAINT fk_drives_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE CASCADE
+  CONSTRAINT fk_drives_company FOREIGN KEY (company_id) REFERENCES companies (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS placement_drive_eligible_branches (
   drive_id BIGINT NOT NULL,
   branch VARCHAR(100) NOT NULL,
   PRIMARY KEY (drive_id, branch),
-  CONSTRAINT fk_drive_branches_drive FOREIGN KEY (drive_id) REFERENCES placement_drives (id) ON DELETE CASCADE
+  KEY idx_drive_branches_branch_drive (branch, drive_id),
+  CONSTRAINT fk_drive_branches_drive FOREIGN KEY (drive_id) REFERENCES placement_drives (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS placement_drive_graduation_years (
   drive_id BIGINT NOT NULL,
   graduation_year INT NOT NULL,
   PRIMARY KEY (drive_id, graduation_year),
-  CONSTRAINT fk_drive_years_drive FOREIGN KEY (drive_id) REFERENCES placement_drives (id) ON DELETE CASCADE
+  KEY idx_drive_years_year_drive (graduation_year, drive_id),
+  CONSTRAINT fk_drive_years_drive FOREIGN KEY (drive_id) REFERENCES placement_drives (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS placement_drive_required_skills (
   drive_id BIGINT NOT NULL,
   skill_name VARCHAR(80) NOT NULL,
   PRIMARY KEY (drive_id, skill_name),
-  CONSTRAINT fk_drive_skills_drive FOREIGN KEY (drive_id) REFERENCES placement_drives (id) ON DELETE CASCADE
+  CONSTRAINT fk_drive_skills_drive FOREIGN KEY (drive_id) REFERENCES placement_drives (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 5. Resume Module
@@ -241,7 +247,7 @@ CREATE TABLE IF NOT EXISTS resumes (
   UNIQUE KEY uk_resumes_student_version (student_id, version_number),
   KEY idx_resumes_student_id (student_id),
   KEY idx_resumes_student_active (student_id, is_active),
-  CONSTRAINT fk_resumes_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
+  CONSTRAINT fk_resumes_student FOREIGN KEY (student_id) REFERENCES students (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 6. Application & Offers Module
@@ -260,10 +266,13 @@ CREATE TABLE IF NOT EXISTS applications (
   UNIQUE KEY uk_applications_student_drive (student_id, drive_id),
   KEY idx_applications_student_id (student_id),
   KEY idx_applications_drive_id (drive_id),
+  KEY idx_applications_resume_id (resume_id),
   KEY idx_applications_status (status),
   KEY idx_applications_applied_at (applied_at),
-  CONSTRAINT fk_applications_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE,
-  CONSTRAINT fk_applications_drive FOREIGN KEY (drive_id) REFERENCES placement_drives (id) ON DELETE CASCADE,
+  KEY idx_applications_drive_status (drive_id, status),
+  KEY idx_applications_student_applied_at (student_id, applied_at),
+  CONSTRAINT fk_applications_student FOREIGN KEY (student_id) REFERENCES students (id),
+  CONSTRAINT fk_applications_drive FOREIGN KEY (drive_id) REFERENCES placement_drives (id),
   CONSTRAINT fk_applications_resume FOREIGN KEY (resume_id) REFERENCES resumes (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -303,7 +312,7 @@ CREATE TABLE IF NOT EXISTS offers (
   KEY idx_offers_expiry_date (offer_expiry_date),
   KEY idx_offers_status_expiry (status, offer_expiry_date),
   KEY idx_offers_employment_type (employment_type),
-  CONSTRAINT fk_offers_application FOREIGN KEY (application_id) REFERENCES applications (id) ON DELETE CASCADE
+  CONSTRAINT fk_offers_application FOREIGN KEY (application_id) REFERENCES applications (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 7. Attendance Module (Phase 11)
@@ -357,7 +366,9 @@ CREATE TABLE IF NOT EXISTS interviews (
   KEY idx_interviews_status (status),
   KEY idx_interviews_scheduled_at (scheduled_at),
   KEY idx_interviews_type_mode (interview_type, interview_mode),
-  CONSTRAINT fk_interviews_application FOREIGN KEY (application_id) REFERENCES applications (id) ON DELETE CASCADE
+  KEY idx_interviews_app_round_status (application_id, round_number, status),
+  KEY idx_interviews_status_scheduled_at (status, scheduled_at),
+  CONSTRAINT fk_interviews_application FOREIGN KEY (application_id) REFERENCES applications (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 9. Notification Module (Phase 9)
@@ -401,34 +412,10 @@ CREATE TABLE IF NOT EXISTS notifications (
   KEY idx_notifications_type (notification_type),
   KEY idx_notifications_recipient_read_created (recipient_user_id, is_read, created_at),
   KEY idx_notifications_announcement (announcement_id),
-  CONSTRAINT fk_notifications_recipient_user FOREIGN KEY (recipient_user_id) REFERENCES users (id) ON DELETE CASCADE,
-  CONSTRAINT fk_notifications_announcement FOREIGN KEY (announcement_id) REFERENCES notification_announcements (id) ON DELETE SET NULL
+  CONSTRAINT fk_notifications_recipient_user FOREIGN KEY (recipient_user_id) REFERENCES users (id),
+  CONSTRAINT fk_notifications_announcement FOREIGN KEY (announcement_id) REFERENCES notification_announcements (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- 10. Preparation Module
-CREATE TABLE IF NOT EXISTS preparation_resources (
-  id BIGINT NOT NULL AUTO_INCREMENT,
-  title VARCHAR(200) NOT NULL,
-  category ENUM('DSA', 'APTITUDE', 'SYSTEM_DESIGN', 'CORE_CS', 'HR', 'COMPANY_SPECIFIC') NOT NULL,
-  description TEXT NULL,
-  resource_url VARCHAR(500) NOT NULL,
-  difficulty ENUM('BEGINNER', 'INTERMEDIATE', 'ADVANCED') NOT NULL DEFAULT 'INTERMEDIATE',
-  created_by_user_id BIGINT NULL,
-  created_at DATETIME(6) NOT NULL,
-  PRIMARY KEY (id),
-  KEY idx_prep_resources_category (category),
-  CONSTRAINT fk_prep_resources_creator FOREIGN KEY (created_by_user_id) REFERENCES users (id) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
-CREATE TABLE IF NOT EXISTS preparation_progress (
-  id BIGINT NOT NULL AUTO_INCREMENT,
-  student_id BIGINT NOT NULL,
-  resource_id BIGINT NOT NULL,
-  status ENUM('NOT_STARTED', 'IN_PROGRESS', 'COMPLETED') NOT NULL DEFAULT 'NOT_STARTED',
-  notes VARCHAR(500) NULL,
-  updated_at DATETIME(6) NOT NULL,
-  PRIMARY KEY (id),
-  UNIQUE KEY uk_prep_progress_student_resource (student_id, resource_id),
-  CONSTRAINT fk_prep_progress_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE,
-  CONSTRAINT fk_prep_progress_resource FOREIGN KEY (resource_id) REFERENCES preparation_resources (id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+-- Note: Unused draft preparation tables (preparation_resources, preparation_progress)
+-- have no implementing JPA entities, repositories, or API endpoints and are omitted
+-- so fresh setups remain synchronized with the active Hibernate domain model.

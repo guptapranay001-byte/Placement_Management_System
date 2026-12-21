@@ -11,7 +11,8 @@
    ```sql
    CREATE DATABASE IF NOT EXISTS placement_management;
    ```
-2. Apply the reference schema [`database/schema.sql`](../database/schema.sql) for a fresh setup, or verify existing databases using `database/migrations/` (never run migrations without a `mysqldump` backup).
+2. Apply the reference schema [`database/schema.sql`](../database/schema.sql) for a fresh setup, or apply reviewed, versioned SQL migration scripts from [`database/migrations/`](../database/migrations) against existing databases (always take a `mysqldump` backup first).
+3. Runtime configuration defaults to `spring.jpa.hibernate.ddl-auto=validate` (`${JPA_DDL_AUTO:validate}`); never rely on Hibernate automatic schema updates (`update`) in shared or production databases.
 
 ## 3. Backend Configuration (`backend/.env`)
 Copy `.env.example` to `backend/.env` (gitignored):
@@ -59,8 +60,8 @@ Variables in `frontend/.env.example`:
 # 1. Run backend tests (H2 in-memory; never touches MySQL)
 mvn -f backend/pom.xml test
 
-# 2. Start backend against MySQL
-mvn -f backend/pom.xml spring-boot:run -Dspring-boot.run.arguments="--spring.jpa.hibernate.ddl-auto=validate"
+# 2. Start backend against MySQL (uses default ddl-auto=validate via application.properties)
+mvn -f backend/pom.xml spring-boot:run
 
 # 3. Run frontend tests & start dev server
 node --test frontend/tests/*.mjs

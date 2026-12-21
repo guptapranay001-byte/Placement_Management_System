@@ -12,7 +12,8 @@ import java.time.LocalDateTime;
 @Table(
         name = "users",
         indexes = {
-                @Index(name = "idx_users_role_branch", columnList = "role, branch")
+                @Index(name = "idx_users_role_branch", columnList = "role, branch"),
+                @Index(name = "idx_users_role_enabled_created", columnList = "role, enabled, created_at")
         }
 )
 @Getter

@@ -33,7 +33,7 @@ public final class StudentSpecifications {
             List<Predicate> predicates = new ArrayList<>();
 
             if (branch != null && !branch.isBlank()) {
-                predicates.add(cb.equal(cb.lower(root.get("branch")), branch.trim().toLowerCase(Locale.ROOT)));
+                predicates.add(cb.equal(root.get("branch"), branch.trim().toUpperCase(Locale.ROOT)));
             }
             if (graduationYear != null) {
                 predicates.add(cb.equal(root.get("graduationYear"), graduationYear));

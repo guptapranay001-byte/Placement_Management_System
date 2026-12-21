@@ -11,6 +11,7 @@ import com.placement.auth.entity.UserRole;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
+import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.repository.CompanyRepository;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -153,6 +155,7 @@ class ApplicationServiceTest {
         req.setDriveId(50L);
 
         when(studentRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(eligibleStudent));
+        when(driveRepository.lockById(50L)).thenReturn(Optional.of(openDrive));
         when(driveRepository.findDetailedById(50L)).thenReturn(Optional.of(openDrive));
         when(applicationRepository.existsByStudentIdAndDriveId(100L, 50L)).thenReturn(false);
         when(resumeRepository.findByStudentIdAndActiveTrue(100L)).thenReturn(Optional.of(activeResume));
@@ -164,6 +167,11 @@ class ApplicationServiceTest {
         });
 
         ApplicationResponse response = applicationService.applyToDrive(10L, req);
+
+        InOrder applyOrder = inOrder(studentRepository, driveRepository);
+        applyOrder.verify(studentRepository).findByUserIdForUpdate(10L);
+        applyOrder.verify(driveRepository).lockById(50L);
+        applyOrder.verify(driveRepository).findDetailedById(50L);
 
         assertThat(response.getId()).isEqualTo(500L);
         assertThat(response.getStatus()).isEqualTo(ApplicationStatus.APPLIED);
@@ -184,6 +192,7 @@ class ApplicationServiceTest {
         req.setDriveId(50L);
 
         when(studentRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(eligibleStudent));
+        when(driveRepository.lockById(50L)).thenReturn(Optional.of(openDrive));
         when(driveRepository.findDetailedById(50L)).thenReturn(Optional.of(openDrive));
         when(applicationRepository.existsByStudentIdAndDriveId(100L, 50L)).thenReturn(false);
         when(resumeRepository.findByStudentIdAndActiveTrue(100L)).thenReturn(Optional.empty());
@@ -207,6 +216,7 @@ class ApplicationServiceTest {
         req.setDriveId(50L);
 
         when(studentRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(eligibleStudent));
+        when(driveRepository.lockById(50L)).thenReturn(Optional.of(openDrive));
         when(driveRepository.findDetailedById(50L)).thenReturn(Optional.of(openDrive));
         when(applicationRepository.existsByStudentIdAndDriveId(100L, 50L)).thenReturn(true);
 
@@ -229,6 +239,7 @@ class ApplicationServiceTest {
         ApplyDriveRequest req = new ApplyDriveRequest();
         req.setDriveId(50L);
         when(studentRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(eligibleStudent));
+        when(driveRepository.lockById(50L)).thenReturn(Optional.of(openDrive));
         when(driveRepository.findDetailedById(50L)).thenReturn(Optional.of(openDrive));
 
         // Closed drive
@@ -263,9 +274,28 @@ class ApplicationServiceTest {
     }
 
     @Test
+    void applyToDrive_throwsNotFoundWhenDriveLockReturnsEmpty() {
+        ApplyDriveRequest req = new ApplyDriveRequest();
+        req.setDriveId(404L);
+
+        when(studentRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(eligibleStudent));
+        when(driveRepository.lockById(404L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> applicationService.applyToDrive(10L, req))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("404");
+
+        verify(driveRepository, never()).findDetailedById(404L);
+        verifyNoInteractions(applicationRepository);
+    }
+
+    @Test
     void studentOwnershipAndWithdrawRules_areEnforced() {
         Application app = buildApplication(ApplicationStatus.APPLIED);
-        when(studentRepository.findByUserId(99L)).thenReturn(Optional.of(otherStudent(101L, 99L)));
+        Student other = otherStudent(101L, 99L);
+        when(studentRepository.findByUserId(99L)).thenReturn(Optional.of(other));
+        when(studentRepository.findByUserIdForUpdate(99L)).thenReturn(Optional.of(other));
+        when(applicationRepository.findStudentIdById(500L)).thenReturn(Optional.of(100L));
         when(applicationRepository.findDetailedById(500L)).thenReturn(Optional.of(app));
 
         assertThatThrownBy(() -> applicationService.getMyApplication(99L, 500L))
@@ -273,12 +303,19 @@ class ApplicationServiceTest {
         assertThatThrownBy(() -> applicationService.withdrawMyApplication(99L, 500L))
                 .isInstanceOf(ForbiddenOperationException.class);
 
-        when(studentRepository.findByUserId(10L)).thenReturn(Optional.of(eligibleStudent));
+        when(studentRepository.findByUserIdForUpdate(10L)).thenReturn(Optional.of(eligibleStudent));
+        when(applicationRepository.lockById(500L)).thenReturn(Optional.of(app));
         when(applicationRepository.saveAndFlush(any(Application.class))).thenAnswer(inv -> inv.getArgument(0));
 
         ApplicationResponse withdrawn = applicationService.withdrawMyApplication(10L, 500L);
         assertThat(withdrawn.getStatus()).isEqualTo(ApplicationStatus.WITHDRAWN);
         assertThat(withdrawn.getWithdrawnAt()).isNotNull();
+
+        InOrder withdrawOrder = inOrder(studentRepository, applicationRepository);
+        withdrawOrder.verify(studentRepository).findByUserIdForUpdate(10L);
+        withdrawOrder.verify(applicationRepository).findStudentIdById(500L);
+        withdrawOrder.verify(applicationRepository).lockById(500L);
+        withdrawOrder.verify(applicationRepository).findDetailedById(500L);
 
         assertThatThrownBy(() -> applicationService.withdrawMyApplication(10L, 500L))
                 .isInstanceOf(BadRequestException.class)
@@ -288,6 +325,9 @@ class ApplicationServiceTest {
     @Test
     void statusTransitionsAndRejectionValidation_enforceStateMachine() {
         Application app = buildApplication(ApplicationStatus.APPLIED);
+        when(applicationRepository.findStudentIdById(500L)).thenReturn(Optional.of(100L));
+        when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(eligibleStudent));
+        when(applicationRepository.lockById(500L)).thenReturn(Optional.of(app));
         when(applicationRepository.findDetailedById(500L)).thenReturn(Optional.of(app));
         when(applicationRepository.saveAndFlush(any(Application.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -346,6 +386,9 @@ class ApplicationServiceTest {
 
         when(companyRepository.findDetailedByUserId(90L)).thenReturn(Optional.of(otherCompany));
         when(driveRepository.findDetailedById(50L)).thenReturn(Optional.of(openDrive));
+        when(applicationRepository.findStudentIdById(500L)).thenReturn(Optional.of(100L));
+        when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(eligibleStudent));
+        when(applicationRepository.lockById(500L)).thenReturn(Optional.of(driveApp));
         when(applicationRepository.findDetailedById(500L)).thenReturn(Optional.of(driveApp));
 
         assertThatThrownBy(() -> applicationService.listDriveApplicantsForCompany(

@@ -14,6 +14,7 @@ import com.placement.common.exception.TooManyRequestsException;
 import com.placement.common.util.EmailNormalizer;
 import com.placement.config.OtpProperties;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -79,7 +80,12 @@ public class OtpPersistenceService {
         user.setEmailVerified(false);
         user.setEmailVerifiedAt(null);
 
-        User savedUser = userRepository.saveAndFlush(user);
+        User savedUser;
+        try {
+            savedUser = userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException ex) {
+            throw new DuplicateResourceException("An account with this email already exists");
+        }
 
         Instant now = clock.instant();
         String rawOtp = generateOtp();

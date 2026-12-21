@@ -164,8 +164,11 @@ public class CompanyController {
     @DeleteMapping("/{companyId}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: delete a company profile record")
-    public ResponseEntity<ApiResponse<Void>> deleteCompany(@PathVariable Long companyId) {
-        companyService.deleteCompany(companyId);
+    public ResponseEntity<ApiResponse<Void>> deleteCompany(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long companyId
+    ) {
+        companyService.deleteCompany(principal.getId(), companyId);
         return ResponseEntity.ok(ApiResponse.ok("Company profile deleted successfully", null));
     }
 }

@@ -238,7 +238,7 @@ public class AnalyticsQueryRepository {
             jpql.append(" and d.id = :driveId ");
             params.put("driveId", filter.driveId());
         }
-        appendDateRangePredicates(jpql, params, filter, "coalesce(o.offerReleaseDate, o.createdAt)");
+        appendFallbackDateRangePredicates(jpql, params, filter, "o.offerReleaseDate", "o.createdAt");
         jpql.append(" group by c.id");
 
         Map<Long, CompanyOfferAggregateRow> map = new LinkedHashMap<>();
@@ -268,7 +268,7 @@ public class AnalyticsQueryRepository {
         params.put("accepted", OfferStatus.ACCEPTED);
         appendStudentCohortPredicates(jpql, params, filter, "s", false);
         appendDriveCompanyPredicates(jpql, params, filter, "d");
-        appendDateRangePredicates(jpql, params, filter, "coalesce(o.respondedAt, o.updatedAt)");
+        appendFallbackDateRangePredicates(jpql, params, filter, "o.respondedAt", "o.updatedAt");
         jpql.append(" group by s.id order by max(o.ctcLpa) asc");
 
         TypedQuery<BigDecimal> query = entityManager.createQuery(jpql.toString(), BigDecimal.class);
@@ -289,7 +289,7 @@ public class AnalyticsQueryRepository {
         params.put("accepted", OfferStatus.ACCEPTED);
         appendStudentCohortPredicates(jpql, params, filter, "s", false);
         appendDriveCompanyPredicates(jpql, params, filter, "d");
-        appendDateRangePredicates(jpql, params, filter, "coalesce(o.respondedAt, o.updatedAt)");
+        appendFallbackDateRangePredicates(jpql, params, filter, "o.respondedAt", "o.updatedAt");
 
         TypedQuery<Long> query = entityManager.createQuery(jpql.toString(), Long.class);
         params.forEach(query::setParameter);
@@ -365,7 +365,7 @@ public class AnalyticsQueryRepository {
         params.put("draft", OfferStatus.DRAFT);
         appendStudentCohortPredicates(jpql, params, filter, "s", false);
         appendDriveCompanyPredicates(jpql, params, filter, "d");
-        appendDateRangePredicates(jpql, params, filter, "coalesce(o.offerReleaseDate, o.createdAt)");
+        appendFallbackDateRangePredicates(jpql, params, filter, "o.offerReleaseDate", "o.createdAt");
         jpql.append("""
                  group by year(coalesce(o.offerReleaseDate, o.createdAt)), month(coalesce(o.offerReleaseDate, o.createdAt))
                  order by year(coalesce(o.offerReleaseDate, o.createdAt)) asc, month(coalesce(o.offerReleaseDate, o.createdAt)) asc
@@ -398,7 +398,7 @@ public class AnalyticsQueryRepository {
         params.put("accepted", OfferStatus.ACCEPTED);
         appendStudentCohortPredicates(jpql, params, filter, "s", false);
         appendDriveCompanyPredicates(jpql, params, filter, "d");
-        appendDateRangePredicates(jpql, params, filter, "coalesce(o.respondedAt, o.updatedAt)");
+        appendFallbackDateRangePredicates(jpql, params, filter, "o.respondedAt", "o.updatedAt");
         jpql.append("""
                  group by year(coalesce(o.respondedAt, o.updatedAt)), month(coalesce(o.respondedAt, o.updatedAt))
                  order by year(coalesce(o.respondedAt, o.updatedAt)) asc, month(coalesce(o.respondedAt, o.updatedAt)) asc
@@ -543,8 +543,8 @@ public class AnalyticsQueryRepository {
             params.put("graduationYear", filter.graduationYear());
         }
         if (StringUtils.hasText(filter.branch())) {
-            jpql.append(" and lower(").append(studentAlias).append(".branch) = lower(:branch) ");
-            params.put("branch", filter.branch().trim());
+            jpql.append(" and ").append(studentAlias).append(".branch = :branch ");
+            params.put("branch", filter.branch().trim().toUpperCase(Locale.ROOT));
         }
         if (includeStudentCreatedDateRange) {
             appendDateRangePredicates(jpql, params, filter, studentAlias + ".createdAt");
@@ -580,6 +580,58 @@ public class AnalyticsQueryRepository {
         if (filter.dateTo() != null) {
             jpql.append(" and ").append(dateExpression).append(" <= :dateTo ");
             params.put("dateTo", filter.dateTo());
+        }
+    }
+
+    private void appendFallbackDateRangePredicates(
+            StringBuilder jpql,
+            Map<String, Object> params,
+            AnalyticsFilter filter,
+            String primaryExpression,
+            String fallbackExpression
+    ) {
+        boolean hasFrom = filter.dateFrom() != null;
+        boolean hasTo = filter.dateTo() != null;
+        if (!hasFrom && !hasTo) {
+            return;
+        }
+        if (hasFrom) {
+            params.put("dateFrom", filter.dateFrom());
+        }
+        if (hasTo) {
+            params.put("dateTo", filter.dateTo());
+        }
+        jpql.append(" and (");
+        appendFallbackDateRangeCondition(jpql, primaryExpression, fallbackExpression, hasFrom, hasTo);
+        jpql.append(") ");
+    }
+
+    private void appendFallbackDateRangeCondition(
+            StringBuilder jpql,
+            String primaryExpression,
+            String fallbackExpression,
+            boolean hasFrom,
+            boolean hasTo
+    ) {
+        jpql.append("(");
+        appendRangeBounds(jpql, primaryExpression, hasFrom, hasTo);
+        jpql.append(") or (").append(primaryExpression).append(" is null and ");
+        appendRangeBounds(jpql, fallbackExpression, hasFrom, hasTo);
+        jpql.append(")");
+    }
+
+    private void appendRangeBounds(
+            StringBuilder jpql,
+            String expression,
+            boolean hasFrom,
+            boolean hasTo
+    ) {
+        if (hasFrom && hasTo) {
+            jpql.append(expression).append(" >= :dateFrom and ").append(expression).append(" <= :dateTo");
+        } else if (hasFrom) {
+            jpql.append(expression).append(" >= :dateFrom");
+        } else {
+            jpql.append(expression).append(" <= :dateTo");
         }
     }
 

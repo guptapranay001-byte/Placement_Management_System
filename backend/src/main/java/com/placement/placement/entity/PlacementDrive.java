@@ -21,6 +21,7 @@ import java.util.Set;
         indexes = {
                 @Index(name = "idx_drives_company_id", columnList = "company_id"),
                 @Index(name = "idx_drives_status_window", columnList = "status, application_opening_date, application_closing_date"),
+                @Index(name = "idx_drives_status_closing", columnList = "status, application_closing_date"),
                 @Index(name = "idx_drives_work_mode", columnList = "work_mode"),
                 @Index(name = "idx_drives_employment_type", columnList = "employment_type")
         }
@@ -74,7 +75,10 @@ public class PlacementDrive {
     @ElementCollection(fetch = FetchType.LAZY)
     @CollectionTable(
             name = "placement_drive_eligible_branches",
-            joinColumns = @JoinColumn(name = "drive_id")
+            joinColumns = @JoinColumn(name = "drive_id"),
+            indexes = {
+                    @Index(name = "idx_drive_branches_branch_drive", columnList = "branch, drive_id")
+            }
     )
     @Column(name = "branch", nullable = false, length = 100)
     private Set<String> eligibleBranches = new LinkedHashSet<>();
@@ -83,7 +87,10 @@ public class PlacementDrive {
     @ElementCollection(fetch = FetchType.LAZY)
     @CollectionTable(
             name = "placement_drive_graduation_years",
-            joinColumns = @JoinColumn(name = "drive_id")
+            joinColumns = @JoinColumn(name = "drive_id"),
+            indexes = {
+                    @Index(name = "idx_drive_years_year_drive", columnList = "graduation_year, drive_id")
+            }
     )
     @Column(name = "graduation_year", nullable = false)
     private Set<Integer> eligibleGraduationYears = new LinkedHashSet<>();

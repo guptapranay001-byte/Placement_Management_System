@@ -3,7 +3,7 @@
 ## Monorepo Layout
 - `backend/`: Java 21 + Spring Boot 3.5.7 Modular Monolith REST API (`com.placement`)
 - `frontend/`: React 19 + Vite + Tailwind CSS Single-Page Application
-- `database/`: MySQL 8 reference schema (`schema.sql`), migration scripts (`migrations/`), and setup notes
+- `database/`: MySQL 8 reference schema (`schema.sql`), versioned SQL migration scripts (`migrations/`), and setup notes (`ddl-auto=validate` workflow)
 - `docs/`: Architecture, setup, role permissions, placement workflow, API, and database documentation
 
 ## Backend Modular Monolith (`com.placement`)
@@ -21,7 +21,6 @@ Each business feature is isolated in its own package with `controller`, `service
 - `notification`: `AFTER_COMMIT` event-driven in-app notifications, announcements, and optional SMTP alerts
 - `dashboard` & `analytics`: Role-scoped dashboards and `SUPER_ADMIN` placement analytics
 - `attendance`: Drive attendance tracking per application
-- `preparation`: Student preparation resources and progress tracking
 
 ### Module Communication Rules
 1. **Strict Repository Ownership**: Modules never inject another module's JPA repository directly; cross-module calls go through `@Service` boundaries.

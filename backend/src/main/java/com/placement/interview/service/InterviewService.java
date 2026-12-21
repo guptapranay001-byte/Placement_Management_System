@@ -132,13 +132,13 @@ public class InterviewService {
 
     @Transactional
     public InterviewResponse updateInterviewByAdmin(Long interviewId, UpdateInterviewRequest request) {
-        Interview interview = findDetailedInterviewById(interviewId);
+        Interview interview = lockStudentThenInterview(interviewId);
         return updateInterviewCore(interview, request);
     }
 
     @Transactional
     public InterviewResponse updateInterviewStatusByAdmin(Long interviewId, UpdateInterviewStatusRequest request) {
-        Interview interview = findDetailedInterviewById(interviewId);
+        Interview interview = lockStudentThenInterview(interviewId);
         return updateStatusCore(interview, request);
     }
 
@@ -148,14 +148,13 @@ public class InterviewService {
             Long interviewId,
             InterviewFeedbackRequest request
     ) {
-        Interview interview = findDetailedInterviewById(interviewId);
+        Interview interview = lockStudentThenInterview(interviewId);
         return submitFeedbackCore(interview, request, actorUserId);
     }
 
     @Transactional
     public void deleteInterviewByAdmin(Long interviewId) {
-        Interview interview = interviewRepository.findById(interviewId)
-                .orElseThrow(() -> new ResourceNotFoundException("Interview not found with id: " + interviewId));
+        Interview interview = lockStudentThenInterview(interviewId);
         interviewRepository.delete(interview);
     }
 
@@ -217,7 +216,7 @@ public class InterviewService {
             UpdateInterviewRequest request
     ) {
         Company company = requireCompanyByUserId(companyUserId);
-        Interview interview = findDetailedInterviewById(interviewId);
+        Interview interview = lockStudentThenInterview(interviewId);
         verifyCompanyOwnsApplication(company.getId(), interview.getApplication());
         return updateInterviewCore(interview, request);
     }
@@ -229,7 +228,7 @@ public class InterviewService {
             UpdateInterviewStatusRequest request
     ) {
         Company company = requireCompanyByUserId(companyUserId);
-        Interview interview = findDetailedInterviewById(interviewId);
+        Interview interview = lockStudentThenInterview(interviewId);
         verifyCompanyOwnsApplication(company.getId(), interview.getApplication());
         return updateStatusCore(interview, request);
     }
@@ -241,7 +240,7 @@ public class InterviewService {
             InterviewFeedbackRequest request
     ) {
         Company company = requireCompanyByUserId(companyUserId);
-        Interview interview = findDetailedInterviewById(interviewId);
+        Interview interview = lockStudentThenInterview(interviewId);
         verifyCompanyOwnsApplication(company.getId(), interview.getApplication());
         return submitFeedbackCore(interview, request, companyUserId);
     }
@@ -515,6 +514,16 @@ public class InterviewService {
         studentRepository.findByIdForUpdate(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found with id: " + studentId));
         return findDetailedApplicationById(applicationId);
+    }
+
+    private Interview lockStudentThenInterview(Long interviewId) {
+        Long studentId = interviewRepository.findStudentIdByInterviewId(interviewId)
+                .orElseThrow(() -> new ResourceNotFoundException("Interview not found with id: " + interviewId));
+        studentRepository.findByIdForUpdate(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found with id: " + studentId));
+        interviewRepository.lockById(interviewId)
+                .orElseThrow(() -> new ResourceNotFoundException("Interview not found with id: " + interviewId));
+        return findDetailedInterviewById(interviewId);
     }
 
     private Application findDetailedApplicationById(Long applicationId) {

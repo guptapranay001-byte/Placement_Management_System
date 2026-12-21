@@ -369,12 +369,12 @@ public class DashboardQueryRepository {
                           and cu.enabled = true
                           and d.applicationOpeningDate <= :now
                           and d.applicationClosingDate >= :now
-                          and lower(b) = :branchLower
+                          and b = :branchCode
                         """, Long.class)
                 .setParameter("open", DriveStatus.OPEN)
                 .setParameter("verified", CompanyVerificationStatus.VERIFIED)
                 .setParameter("now", now)
-                .setParameter("branchLower", authoritativeBranch.trim().toLowerCase(Locale.ROOT))
+                .setParameter("branchCode", authoritativeBranch.trim().toUpperCase(Locale.ROOT))
                 .getSingleResult();
         return count != null ? count : 0L;
     }

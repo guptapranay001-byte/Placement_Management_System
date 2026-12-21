@@ -19,7 +19,9 @@ import java.time.LocalDateTime;
                 @Index(name = "idx_interviews_application_id", columnList = "application_id"),
                 @Index(name = "idx_interviews_status", columnList = "status"),
                 @Index(name = "idx_interviews_scheduled_at", columnList = "scheduled_at"),
-                @Index(name = "idx_interviews_type_mode", columnList = "interview_type, interview_mode")
+                @Index(name = "idx_interviews_type_mode", columnList = "interview_type, interview_mode"),
+                @Index(name = "idx_interviews_app_round_status", columnList = "application_id, round_number, status"),
+                @Index(name = "idx_interviews_status_scheduled_at", columnList = "status, scheduled_at")
         }
 )
 @Getter

@@ -14,10 +14,15 @@ import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanySize;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.repository.CompanyRepository;
+import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -46,16 +51,31 @@ class CompanyServiceTest {
     @Mock
     private RefreshTokenService refreshTokenService;
 
+    @Mock
+    private PlacementDriveRepository driveRepository;
+
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
+
+    private BranchAccessService branchAccessService;
     private CompanyMapper companyMapper;
     private CompanyService companyService;
     private User companyUser;
+    private AdminScope superScope;
 
     @BeforeEach
     void setUp() {
+        branchAccessService = new BranchAccessService(adminScopeResolver);
         companyMapper = new CompanyMapper();
         companyService = new CompanyService(
-                companyRepository, userAccountLookupService, refreshTokenService, companyMapper
+                companyRepository,
+                userAccountLookupService,
+                refreshTokenService,
+                companyMapper,
+                driveRepository,
+                branchAccessService
         );
+        superScope = new AdminScope(1L, UserRole.SUPER_ADMIN, null);
 
         companyUser = new User();
         companyUser.setId(21L);
@@ -218,10 +238,63 @@ class CompanyServiceTest {
 
     @Test
     void deleteCompany_throwsWhenNotFound() {
-        when(companyRepository.findById(404L)).thenReturn(Optional.empty());
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(companyRepository.findUserIdByCompanyId(404L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> companyService.deleteCompany(404L))
+        assertThatThrownBy(() -> companyService.deleteCompany(1L, 404L))
                 .isInstanceOf(ResourceNotFoundException.class);
+        verifyNoInteractions(driveRepository, refreshTokenService);
+    }
+
+    @Test
+    void deleteCompany_rejectsWithConflictWhenDrivesExistAndLocksUserBeforeCompany() {
+        Company company = new Company();
+        company.setId(50L);
+        company.setUser(companyUser);
+
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(companyRepository.findUserIdByCompanyId(50L)).thenReturn(Optional.of(21L));
+        when(userAccountLookupService.getRequiredUserForUpdate(21L)).thenReturn(companyUser);
+        when(companyRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(company));
+        when(driveRepository.existsByCompanyId(50L)).thenReturn(true);
+
+        assertThatThrownBy(() -> companyService.deleteCompany(1L, 50L))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Cannot delete company because placement drives exist");
+
+        assertThat(companyUser.isEnabled()).isTrue();
+        InOrder inOrder = inOrder(companyRepository, userAccountLookupService, driveRepository);
+        inOrder.verify(companyRepository).findUserIdByCompanyId(50L);
+        inOrder.verify(userAccountLookupService).getRequiredUserForUpdate(21L);
+        inOrder.verify(companyRepository).findByIdForUpdate(50L);
+        inOrder.verify(driveRepository).existsByCompanyId(50L);
+        verify(companyRepository, never()).delete(any(Company.class));
+        verifyNoInteractions(refreshTokenService);
+    }
+
+    @Test
+    void deleteCompany_deletesCompanyDisablesUserAndRevokesTokensWhenNoDrivesExist() {
+        Company company = new Company();
+        company.setId(50L);
+        company.setUser(companyUser);
+
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(companyRepository.findUserIdByCompanyId(50L)).thenReturn(Optional.of(21L));
+        when(userAccountLookupService.getRequiredUserForUpdate(21L)).thenReturn(companyUser);
+        when(companyRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(company));
+        when(driveRepository.existsByCompanyId(50L)).thenReturn(false);
+
+        companyService.deleteCompany(1L, 50L);
+
+        assertThat(companyUser.isEnabled()).isFalse();
+        InOrder inOrder = inOrder(companyRepository, userAccountLookupService, driveRepository, refreshTokenService);
+        inOrder.verify(companyRepository).findUserIdByCompanyId(50L);
+        inOrder.verify(userAccountLookupService).getRequiredUserForUpdate(21L);
+        inOrder.verify(companyRepository).findByIdForUpdate(50L);
+        inOrder.verify(driveRepository).existsByCompanyId(50L);
+        inOrder.verify(companyRepository).delete(company);
+        inOrder.verify(companyRepository).flush();
+        inOrder.verify(refreshTokenService).revokeAllUserTokens(21L);
     }
 
     @Test

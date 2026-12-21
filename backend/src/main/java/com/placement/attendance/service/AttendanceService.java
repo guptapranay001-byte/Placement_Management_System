@@ -1,6 +1,7 @@
 package com.placement.attendance.service;
 
 import com.placement.application.entity.Application;
+import com.placement.application.entity.ApplicationStatus;
 import com.placement.application.repository.ApplicationRepository;
 import com.placement.attendance.dto.*;
 import com.placement.attendance.dto.BulkAttendanceRequest.BulkAttendanceItem;
@@ -73,6 +74,8 @@ public class AttendanceService {
                         "Application not found with id: " + request.getApplicationId()
                 ));
 
+        validateApplicationEligibleForAttendance(application);
+
         if (attendanceRepository.existsByApplicationId(application.getId())) {
             throw new DuplicateResourceException(
                     "Attendance has already been recorded for application id: " + application.getId()
@@ -137,6 +140,18 @@ public class AttendanceService {
         if (!wrongDriveAppIds.isEmpty()) {
             throw new BadRequestException(
                     "Applications do not belong to placement drive id " + drive.getId() + ": " + wrongDriveAppIds
+            );
+        }
+
+        List<Long> ineligibleAppIds = seenIds.stream()
+                .filter(id -> {
+                    ApplicationStatus status = applicationsById.get(id).getStatus();
+                    return status == null || !status.isAttendanceEligible();
+                })
+                .toList();
+        if (!ineligibleAppIds.isEmpty()) {
+            throw new BadRequestException(
+                    "Attendance cannot be marked for WITHDRAWN or REJECTED applications: " + ineligibleAppIds
             );
         }
 
@@ -216,6 +231,7 @@ public class AttendanceService {
             UpdateAttendanceRequest request
     ) {
         Attendance attendance = loadDetailedAttendance(attendanceId);
+        validateApplicationEligibleForAttendance(attendance.getApplication());
         User marker = userAccountLookupService.getRequiredUser(adminUserId);
 
         attendance.setAttendanceStatus(request.getStatus());
@@ -256,7 +272,10 @@ public class AttendanceService {
                 .orElseThrow(() -> new ResourceNotFoundException("Placement drive not found with id: " + driveId));
 
         Tuple counts = attendanceRepository.fetchDriveAttendanceCounts(
-                driveId, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT
+                driveId,
+                AttendanceStatus.PRESENT,
+                AttendanceStatus.ABSENT,
+                ApplicationStatus.attendanceExcludedStatuses()
         );
         long totalApplicants = toLong(counts.get(0));
         long totalMarked = toLong(counts.get(1));
@@ -298,7 +317,10 @@ public class AttendanceService {
     public StudentAttendanceSummaryResponse getMyAttendanceSummary(Long userId) {
         Student student = requireStudentByUserId(userId);
         Tuple counts = attendanceRepository.fetchStudentAttendanceCounts(
-                student.getId(), AttendanceStatus.PRESENT, AttendanceStatus.ABSENT
+                student.getId(),
+                AttendanceStatus.PRESENT,
+                AttendanceStatus.ABSENT,
+                ApplicationStatus.attendanceExcludedStatuses()
         );
         long totalApplied = toLong(counts.get(0));
         long totalMarked = toLong(counts.get(1));
@@ -329,6 +351,15 @@ public class AttendanceService {
 
     private String normalizeRemarks(String remarks) {
         return StringUtils.hasText(remarks) ? remarks.trim() : null;
+    }
+
+    private void validateApplicationEligibleForAttendance(Application application) {
+        ApplicationStatus status = application.getStatus();
+        if (status == null || !status.isAttendanceEligible()) {
+            throw new BadRequestException(
+                    "Attendance cannot be marked or updated for applications with status: " + status
+            );
+        }
     }
 
     private BigDecimal calculatePercentage(long numerator, long denominator) {

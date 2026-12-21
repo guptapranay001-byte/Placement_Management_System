@@ -108,7 +108,7 @@ class ResumeServiceTest {
                 "file", "../../evil/my resume.pdf", MediaType.APPLICATION_PDF_VALUE, VALID_PDF_BYTES
         );
 
-        when(studentRepository.findByUserId(100L)).thenReturn(Optional.of(studentA));
+        when(studentRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.existsByStudentIdAndActiveTrue(10L)).thenReturn(false);
         when(resumeRepository.findMaxVersionNumberByStudentId(10L)).thenReturn(0);
         when(resumeRepository.saveAndFlush(any(Resume.class))).thenAnswer(inv -> {
@@ -133,7 +133,7 @@ class ResumeServiceTest {
 
     @Test
     void uploadResume_rejectsNonPdfExtensionMimeAndSpoofedContent() {
-        when(studentRepository.findByUserId(100L)).thenReturn(Optional.of(studentA));
+        when(studentRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.existsByStudentIdAndActiveTrue(10L)).thenReturn(false);
 
         MockMultipartFile wrongExtension = new MockMultipartFile(
@@ -161,7 +161,7 @@ class ResumeServiceTest {
 
     @Test
     void uploadResume_rejectsOversizedFileAndDuplicateActiveResume() {
-        when(studentRepository.findByUserId(100L)).thenReturn(Optional.of(studentA));
+        when(studentRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.existsByStudentIdAndActiveTrue(10L)).thenReturn(false);
 
         byte[] oversized = new byte[2048];
@@ -188,7 +188,7 @@ class ResumeServiceTest {
                 "file", "resume.pdf", MediaType.APPLICATION_PDF_VALUE, VALID_PDF_BYTES
         );
 
-        when(studentRepository.findByUserId(100L)).thenReturn(Optional.of(studentA));
+        when(studentRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.existsByStudentIdAndActiveTrue(10L)).thenReturn(false);
         when(resumeRepository.findMaxVersionNumberByStudentId(10L)).thenReturn(0);
         when(resumeRepository.saveAndFlush(any(Resume.class))).thenThrow(new RuntimeException("DB error"));
@@ -208,9 +208,10 @@ class ResumeServiceTest {
                 "file", "updated.pdf", MediaType.APPLICATION_PDF_VALUE, VALID_PDF_BYTES
         );
 
-        when(studentRepository.findByUserId(100L)).thenReturn(Optional.of(studentA));
+        when(studentRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.existsByStudentIdAndActiveTrue(10L)).thenReturn(true);
         when(resumeRepository.findMaxVersionNumberByStudentId(10L)).thenReturn(1);
+        when(studentRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.saveAndFlush(any(Resume.class))).thenAnswer(inv -> {
             Resume r = inv.getArgument(0);
             r.setId(2L);
@@ -219,7 +220,9 @@ class ResumeServiceTest {
 
         ResumeResponse response = resumeService.replaceResume(100L, updatedFile);
 
+        verify(studentRepository).findByUserIdForUpdate(100L);
         verify(resumeRepository).deactivateActiveByStudentId(10L);
+        verify(studentRepository).findByIdForUpdate(10L);
         assertThat(response.getVersionNumber()).isEqualTo(2);
         assertThat(response.isActive()).isTrue();
     }
@@ -277,22 +280,24 @@ class ResumeServiceTest {
         active.setVersionNumber(1);
         active.setActive(true);
 
-        when(studentRepository.findByUserId(100L)).thenReturn(Optional.of(studentA));
+        when(studentRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.findByStudentIdAndActiveTrue(10L)).thenReturn(Optional.of(active));
 
         resumeService.deleteCurrentResumeForStudent(100L);
 
+        verify(studentRepository).findByUserIdForUpdate(100L);
         verify(resumeRepository).delete(active);
         assertThat(Files.exists(stored.absolutePath())).isFalse();
 
         ResumeStorageService.StoredResumeFile v1 = storageService.storePdf(10L, VALID_PDF_BYTES);
         active.setStorageKey(v1.storageKey());
         when(adminScopeResolver.resolveForUser(1L)).thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
-        when(studentRepository.existsById(10L)).thenReturn(true);
+        when(studentRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(10L)).thenReturn(List.of(active));
 
         resumeService.deleteAllResumesByStudentId(1L, 10L);
 
+        verify(studentRepository).findByIdForUpdate(10L);
         verify(resumeRepository).deleteAllInBatch(List.of(active));
         assertThat(Files.exists(v1.absolutePath())).isFalse();
     }

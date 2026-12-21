@@ -27,6 +27,7 @@ public interface OfferRepository extends JpaRepository<Offer, Long>, JpaSpecific
             "application",
             "application.student",
             "application.student.user",
+            "application.student.academicRecord",
             "application.drive",
             "application.drive.company"
     })
@@ -36,6 +37,7 @@ public interface OfferRepository extends JpaRepository<Offer, Long>, JpaSpecific
             "application",
             "application.student",
             "application.student.user",
+            "application.student.academicRecord",
             "application.drive",
             "application.drive.company"
     })
@@ -59,6 +61,14 @@ public interface OfferRepository extends JpaRepository<Offer, Long>, JpaSpecific
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from Offer o where o.id = :offerId")
     Optional<Offer> lockOfferById(@Param("offerId") Long offerId);
+
+    @Query("""
+            select o.id from Offer o
+             where o.status = com.placement.offer.entity.OfferStatus.PENDING
+               and o.offerExpiryDate <= :now
+             order by o.application.student.id asc, o.id asc
+            """)
+    List<Long> findPendingOfferIdsDueForExpiry(@Param("now") LocalDateTime now);
 
     @EntityGraph(attributePaths = {
             "application",

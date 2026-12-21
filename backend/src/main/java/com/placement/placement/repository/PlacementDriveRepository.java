@@ -1,12 +1,14 @@
 package com.placement.placement.repository;
 
 import com.placement.placement.entity.PlacementDrive;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -23,6 +25,12 @@ public interface PlacementDriveRepository extends JpaRepository<PlacementDrive, 
 
     @EntityGraph(attributePaths = {"company", "company.user"})
     Optional<PlacementDrive> findDetailedById(Long id);
+
+    boolean existsByCompanyId(Long companyId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select d from PlacementDrive d where d.id = :driveId")
+    Optional<PlacementDrive> lockById(@Param("driveId") Long driveId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

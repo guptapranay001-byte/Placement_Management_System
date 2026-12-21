@@ -1,15 +1,21 @@
 package com.placement.student.service;
 
+import com.placement.application.repository.ApplicationRepository;
 import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.service.InstitutionalEmailPolicy;
+import com.placement.auth.service.RefreshTokenService;
 import com.placement.auth.service.UserAccountLookupService;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
+import com.placement.common.util.TransactionFileCleanup;
+import com.placement.resume.entity.Resume;
+import com.placement.resume.repository.ResumeRepository;
+import com.placement.resume.service.ResumeStorageService;
 import com.placement.security.AdminScope;
 import com.placement.security.BranchAccessService;
 import com.placement.student.dto.*;
@@ -29,6 +35,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -79,6 +86,10 @@ public class StudentService {
     private final ProfileCompletionCalculator completionCalculator;
     private final StudentMapper studentMapper;
     private final BranchAccessService branchAccessService;
+    private final ApplicationRepository applicationRepository;
+    private final ResumeRepository resumeRepository;
+    private final ResumeStorageService resumeStorageService;
+    private final RefreshTokenService refreshTokenService;
 
     @Transactional
     public StudentProfileResponse createOwnProfile(Long userId, StudentProfileRequest request) {
@@ -276,9 +287,37 @@ public class StudentService {
     @Transactional
     public void deleteStudent(Long actingUserId, Long studentId) {
         branchAccessService.requireSuperAdmin(actingUserId);
-        Student student = studentRepository.findById(studentId)
+        Long userId = studentRepository.findUserIdByStudentId(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student profile not found with id: " + studentId));
+        // Lock User before Student to respect the User -> Student lock ordering invariant.
+        User user = userAccountLookupService.getRequiredUserForUpdate(userId);
+        Student student = studentRepository.findByIdForUpdate(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found with id: " + studentId));
+
+        if (applicationRepository.existsByStudentId(studentId)) {
+            throw new DuplicateResourceException("Cannot delete student because application history exists");
+        }
+
+        List<Resume> resumes = resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(studentId);
+        List<String> storageKeys = resumes.stream()
+                .map(Resume::getStorageKey)
+                .filter(Objects::nonNull)
+                .toList();
+        if (!resumes.isEmpty()) {
+            resumeRepository.deleteAll(resumes);
+            resumeRepository.flush();
+        }
+
+        user.setEnabled(false);
         studentRepository.delete(student);
+        studentRepository.flush();
+
+        // Revoke tokens after flushing entity mutations because bulk update clears the persistence context.
+        refreshTokenService.revokeAllUserTokens(userId);
+
+        for (String storageKey : storageKeys) {
+            TransactionFileCleanup.runAfterCommit(() -> resumeStorageService.deleteRequired(storageKey));
+        }
     }
 
     private StudentProfileResponse createProfileForUser(User user, StudentProfileRequest request) {
@@ -341,9 +380,16 @@ public class StudentService {
             student.setBranch(authoritativeBranch.getCode());
             return;
         }
-        if (student.getBranch() == null || student.getBranch().isBlank()) {
+        String rawBranch = student.getBranch();
+        if (rawBranch == null || rawBranch.isBlank()) {
             throw new BadRequestException("Branch is required");
         }
+        DepartmentBranch parsedBranch = DepartmentBranch.fromCode(rawBranch)
+                .orElseThrow(() -> new BadRequestException(
+                        "Unsupported branch code '" + rawBranch.trim()
+                                + "'. Allowed JECRC Foundation branches: " + DepartmentBranch.allowedCodesDisplay()
+                ));
+        student.setBranch(parsedBranch.getCode());
     }
 
     private DepartmentBranch resolveAuthoritativeBranch(User user) {
@@ -373,7 +419,12 @@ public class StudentService {
         if (authoritativeBranch != null) {
             return authoritativeBranch.getCode();
         }
-        return academic.getBranch() == null ? null : academic.getBranch().trim();
+        if (academic.getBranch() == null || academic.getBranch().isBlank()) {
+            return null;
+        }
+        return DepartmentBranch.fromCode(academic.getBranch())
+                .map(DepartmentBranch::getCode)
+                .orElseGet(() -> academic.getBranch().trim().toUpperCase(Locale.ROOT));
     }
 
     private boolean hasProtectedAcademicChanges(Student existing, StudentProfileRequest request) {

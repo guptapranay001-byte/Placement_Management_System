@@ -10,6 +10,8 @@ Credentials are supplied via environment variables (or a gitignored `.env` file)
 - `DB_USERNAME` (default: `root`)
 - `DB_PASSWORD` (your MySQL password)
 
-## Hibernate & Schema Alignment
-- During initial development, Spring Boot runs with `spring.jpa.hibernate.ddl-auto=update`.
-- [`schema.sql`](./schema.sql) serves as the idempotent reference DDL (`CREATE TABLE IF NOT EXISTS`) covering all 14 core domain tables plus `refresh_tokens` without dropping existing tables or data.
+## Hibernate & Versioned SQL Migrations
+- Spring Boot defaults to `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}` so production startups validate JPA mappings against the schema without modifying tables automatically.
+- All schema, foreign-key, enum, and index changes must be applied manually through reviewed, versioned SQL scripts under [`migrations/`](./migrations) after taking a `mysqldump` backup—never rely on Hibernate `ddl-auto=update`.
+- [`schema.sql`](./schema.sql) serves as the idempotent reference DDL (`CREATE TABLE IF NOT EXISTS`) covering the implemented domain tables and indexes aligned with PT-002 restrictive deletion and PT-014 indexing.
+- The `test` profile (`application-test.properties`) retains `spring.jpa.hibernate.ddl-auto=create-drop` strictly for isolated in-memory H2 tests.

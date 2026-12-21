@@ -14,7 +14,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -141,5 +143,33 @@ class RefreshTokenServiceTest {
                 .hasMessageContaining("not verified");
 
         verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void purgeExpiredTokens_usesInjectedClockCutoffAndSchedulerHandlesExceptionsSafely() {
+        JwtProperties props = new JwtProperties();
+        props.setSecret("dGVzdC1zZWNyZXQ=");
+        props.setRefreshTokenExpirationMs(604_800_000L);
+        Instant fixedNow = Instant.parse("2026-12-21T17:30:00Z");
+        Clock fixedClock = Clock.fixed(fixedNow, ZoneOffset.UTC);
+
+        RefreshTokenService deterministicService = new RefreshTokenService(
+                refreshTokenRepository, props, null, fixedClock
+        );
+        when(refreshTokenRepository.deleteAllExpiredBefore(fixedNow)).thenReturn(3);
+
+        int purged = deterministicService.purgeExpiredTokens();
+        assertThat(purged).isEqualTo(3);
+        verify(refreshTokenRepository).deleteAllExpiredBefore(fixedNow);
+
+        RefreshTokenCleanupScheduler scheduler = new RefreshTokenCleanupScheduler(deterministicService);
+        scheduler.purgeExpiredTokens();
+        verify(refreshTokenRepository, times(2)).deleteAllExpiredBefore(fixedNow);
+
+        RefreshTokenService failingService = mock(RefreshTokenService.class);
+        when(failingService.purgeExpiredTokens()).thenThrow(new RuntimeException("DB timeout"));
+        RefreshTokenCleanupScheduler resilientScheduler = new RefreshTokenCleanupScheduler(failingService);
+        resilientScheduler.purgeExpiredTokens();
+        verify(failingService).purgeExpiredTokens();
     }
 }

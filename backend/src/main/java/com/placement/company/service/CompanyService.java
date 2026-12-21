@@ -16,6 +16,8 @@ import com.placement.company.entity.CompanySize;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.repository.CompanyRepository;
 import com.placement.company.repository.CompanySpecifications;
+import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.BranchAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -68,6 +70,8 @@ public class CompanyService {
     private final UserAccountLookupService userAccountLookupService;
     private final RefreshTokenService refreshTokenService;
     private final CompanyMapper companyMapper;
+    private final PlacementDriveRepository driveRepository;
+    private final BranchAccessService branchAccessService;
 
     @Transactional
     public CompanyProfileResponse createOwnProfile(Long userId, CompanyProfileRequest request) {
@@ -220,10 +224,25 @@ public class CompanyService {
     }
 
     @Transactional
-    public void deleteCompany(Long companyId) {
-        Company company = companyRepository.findById(companyId)
+    public void deleteCompany(Long actingUserId, Long companyId) {
+        branchAccessService.requireSuperAdmin(actingUserId);
+        Long userId = companyRepository.findUserIdByCompanyId(companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Company profile not found with id: " + companyId));
+        // Lock User before Company to respect the User -> Company lock ordering invariant.
+        User user = userAccountLookupService.getRequiredUserForUpdate(userId);
+        Company company = companyRepository.findByIdForUpdate(companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Company profile not found with id: " + companyId));
+
+        if (driveRepository.existsByCompanyId(companyId)) {
+            throw new DuplicateResourceException("Cannot delete company because placement drives exist");
+        }
+
+        user.setEnabled(false);
         companyRepository.delete(company);
+        companyRepository.flush();
+
+        // Revoke tokens after flushing entity mutations because bulk update clears the persistence context.
+        refreshTokenService.revokeAllUserTokens(userId);
     }
 
     private CompanyProfileResponse createCompanyForUser(User user, CompanyProfileRequest request) {

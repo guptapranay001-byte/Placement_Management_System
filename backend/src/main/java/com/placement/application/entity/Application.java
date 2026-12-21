@@ -25,8 +25,11 @@ import java.time.LocalDateTime;
         indexes = {
                 @Index(name = "idx_applications_student_id", columnList = "student_id"),
                 @Index(name = "idx_applications_drive_id", columnList = "drive_id"),
+                @Index(name = "idx_applications_resume_id", columnList = "resume_id"),
                 @Index(name = "idx_applications_status", columnList = "status"),
-                @Index(name = "idx_applications_applied_at", columnList = "applied_at")
+                @Index(name = "idx_applications_applied_at", columnList = "applied_at"),
+                @Index(name = "idx_applications_drive_status", columnList = "drive_id, status"),
+                @Index(name = "idx_applications_student_applied_at", columnList = "student_id, applied_at")
         }
 )
 @Getter

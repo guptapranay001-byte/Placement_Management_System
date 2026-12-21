@@ -76,6 +76,12 @@ public class ApplicationService {
                         "Student profile not found. Please complete your student profile before applying"
                 ));
 
+        // Lock the target drive after Student (Student -> PlacementDrive) so concurrent deleteDrive cannot bypass checks.
+        driveRepository.lockById(request.getDriveId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Placement drive not found with id: " + request.getDriveId()
+                ));
+
         PlacementDrive drive = driveRepository.findDetailedById(request.getDriveId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Placement drive not found with id: " + request.getDriveId()
@@ -139,8 +145,15 @@ public class ApplicationService {
 
     @Transactional
     public ApplicationResponse withdrawMyApplication(Long userId, Long applicationId) {
-        Student student = requireStudentByUserId(userId);
-        Application application = findDetailedApplicationById(applicationId);
+        Student student = requireLockedStudentByUserId(userId);
+        Long ownerStudentId = applicationRepository.findStudentIdById(applicationId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Application not found with id: " + applicationId
+                ));
+        if (!ownerStudentId.equals(student.getId())) {
+            throw new ForbiddenOperationException("You are not authorized to access another student's application");
+        }
+        Application application = lockAndLoadDetailedApplication(applicationId);
         verifyStudentOwnership(student.getId(), application);
 
         if (!application.getStatus().isWithdrawable()) {
@@ -190,7 +203,7 @@ public class ApplicationService {
             Long applicationId,
             UpdateApplicationStatusRequest request
     ) {
-        Application application = findDetailedApplicationById(applicationId);
+        Application application = lockStudentThenApplication(applicationId);
         return applyReviewerStatusUpdate(application, request);
     }
 
@@ -274,7 +287,7 @@ public class ApplicationService {
             UpdateApplicationStatusRequest request
     ) {
         Company company = requireCompanyByUserId(userId);
-        Application application = findDetailedApplicationById(applicationId);
+        Application application = lockStudentThenApplication(applicationId);
         if (!application.getDrive().getCompany().getId().equals(company.getId())) {
             throw new ForbiddenOperationException(
                     "You are not authorized to access applications belonging to another company's placement drives"
@@ -345,6 +358,33 @@ public class ApplicationService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Student profile not found for user id: " + userId
                 ));
+    }
+
+    private Student requireLockedStudentByUserId(Long userId) {
+        return studentRepository.findByUserIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Student profile not found for user id: " + userId
+                ));
+    }
+
+    private Application lockStudentThenApplication(Long applicationId) {
+        Long studentId = applicationRepository.findStudentIdById(applicationId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Application not found with id: " + applicationId
+                ));
+        studentRepository.findByIdForUpdate(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Student not found with id: " + studentId
+                ));
+        return lockAndLoadDetailedApplication(applicationId);
+    }
+
+    private Application lockAndLoadDetailedApplication(Long applicationId) {
+        applicationRepository.lockById(applicationId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Application not found with id: " + applicationId
+                ));
+        return findDetailedApplicationById(applicationId);
     }
 
     private Company requireCompanyByUserId(Long userId) {

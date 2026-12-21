@@ -10,6 +10,7 @@ import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
 import com.placement.common.util.PdfFileSupport;
 import com.placement.common.util.SortValidationUtil;
+import com.placement.common.util.TransactionFileCleanup;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.repository.CompanyRepository;
@@ -37,6 +38,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
@@ -44,6 +46,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -98,11 +101,34 @@ public class OfferService {
     @Transactional
     public int expirePendingOffers() {
         LocalDateTime cutoff = now();
-        List<Offer> overdueOffers = offerRepository.findPendingOffersDueForExpiry(cutoff);
-        int expiredCount = offerRepository.expireOverduePendingOffers(cutoff);
-        if (expiredCount > 0 && overdueOffers != null) {
-            for (Offer expiredOffer : overdueOffers) {
-                eventPublisher.publishEvent(PlacementNotificationEvent.offerExpired(expiredOffer));
+        List<Long> candidateOfferIds = offerRepository.findPendingOfferIdsDueForExpiry(cutoff);
+        if (candidateOfferIds == null || candidateOfferIds.isEmpty()) {
+            return 0;
+        }
+
+        int expiredCount = 0;
+        for (Long offerId : candidateOfferIds) {
+            Optional<Long> studentIdOpt = offerRepository.findStudentIdByOfferId(offerId);
+            if (studentIdOpt.isEmpty()) {
+                continue;
+            }
+            if (studentRepository.findByIdForUpdate(studentIdOpt.get()).isEmpty()) {
+                continue;
+            }
+            if (offerRepository.lockOfferById(offerId).isEmpty()) {
+                continue;
+            }
+            Optional<Offer> detailedOpt = offerRepository.findDetailedById(offerId);
+            if (detailedOpt.isEmpty()) {
+                continue;
+            }
+            Offer offer = detailedOpt.get();
+            if (offer.getStatus() == OfferStatus.PENDING && offer.isExpiredAt(cutoff)) {
+                offer.setStatus(OfferStatus.EXPIRED);
+                offer.setUpdatedAt(cutoff);
+                Offer saved = offerRepository.saveAndFlush(offer);
+                eventPublisher.publishEvent(PlacementNotificationEvent.offerExpired(saved));
+                expiredCount++;
             }
         }
         return expiredCount;
@@ -152,7 +178,7 @@ public class OfferService {
 
     @Transactional
     public OfferResponse updateDraftOfferByAdmin(Long offerId, UpdateOfferRequest request) {
-        Offer offer = findDetailedOfferById(offerId);
+        Offer offer = lockStudentThenOffer(offerId);
         return updateDraftOfferCore(offer, request);
     }
 
@@ -170,7 +196,7 @@ public class OfferService {
 
     @Transactional
     public void deleteDraftOfferByAdmin(Long offerId) {
-        Offer offer = lockOfferById(offerId);
+        Offer offer = lockStudentThenOffer(offerId);
         if (!offer.getStatus().isDraft()) {
             throw new BadRequestException("Only DRAFT offers can be deleted (current status: " + offer.getStatus() + ")");
         }
@@ -178,13 +204,13 @@ public class OfferService {
         offerRepository.delete(offer);
         offerRepository.flush();
         if (storageKey != null && !storageKey.isBlank()) {
-            letterStorageService.deleteRequired(storageKey);
+            TransactionFileCleanup.runAfterCommit(() -> letterStorageService.deleteRequired(storageKey));
         }
     }
 
     @Transactional
     public OfferResponse uploadOfferLetterByAdmin(Long offerId, MultipartFile file) {
-        Offer offer = lockAndLoadDetailedOffer(offerId);
+        Offer offer = lockStudentThenOffer(offerId);
         return uploadOfferLetterCore(offer, file);
     }
 
@@ -247,7 +273,7 @@ public class OfferService {
     @Transactional
     public OfferResponse updateDraftOfferByCompany(Long companyUserId, Long offerId, UpdateOfferRequest request) {
         Company company = requireCompanyByUserId(companyUserId);
-        Offer offer = findDetailedOfferById(offerId);
+        Offer offer = lockStudentThenOffer(offerId);
         verifyCompanyOwnsOffer(company.getId(), offer);
         return updateDraftOfferCore(offer, request);
     }
@@ -275,7 +301,7 @@ public class OfferService {
     @Transactional
     public OfferResponse uploadOfferLetterByCompany(Long companyUserId, Long offerId, MultipartFile file) {
         Company company = requireCompanyByUserId(companyUserId);
-        Offer offer = lockAndLoadDetailedOffer(offerId);
+        Offer offer = lockStudentThenOffer(offerId);
         verifyCompanyOwnsOffer(company.getId(), offer);
         return uploadOfferLetterCore(offer, file);
     }
@@ -483,6 +509,11 @@ public class OfferService {
         PdfFileSupport.StoredPdf stored = letterStorageService.storePdf(offer.getId(), validated.content());
         String previousStorageKey = offer.getOfferLetterStorageKey();
 
+        boolean syncActive = TransactionSynchronizationManager.isSynchronizationActive();
+        if (syncActive) {
+            TransactionFileCleanup.runOnRollback(() -> letterStorageService.deleteQuietly(stored.storageKey()));
+        }
+
         try {
             offer.setOfferLetterOriginalFilename(validated.originalFilename());
             offer.setOfferLetterStorageFilename(stored.storageFilename());
@@ -493,11 +524,13 @@ public class OfferService {
             Offer saved = offerRepository.saveAndFlush(offer);
             if (previousStorageKey != null && !previousStorageKey.isBlank()
                     && !previousStorageKey.equals(stored.storageKey())) {
-                letterStorageService.deleteQuietly(previousStorageKey);
+                TransactionFileCleanup.runAfterCommit(() -> letterStorageService.deleteQuietly(previousStorageKey));
             }
             return offerMapper.toResponse(saved, currentNow);
         } catch (RuntimeException ex) {
-            letterStorageService.deleteQuietly(stored.storageKey());
+            if (!syncActive) {
+                letterStorageService.deleteQuietly(stored.storageKey());
+            }
             throw ex;
         }
     }

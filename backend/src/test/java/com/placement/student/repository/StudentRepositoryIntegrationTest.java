@@ -91,4 +91,35 @@ class StudentRepositoryIntegrationTest {
         assertThat(filtered.getTotalElements()).isEqualTo(1);
         assertThat(filtered.getContent().get(0).getUser().getEmail()).isEqualTo("kabir@college.edu");
     }
+
+    @Test
+    void findUnprofiledStudentUsers_excludesDisabledAndProfiledUsers() {
+        User enabledUnprofiled = new User();
+        enabledUnprofiled.setFullName("Active Unprofiled");
+        enabledUnprofiled.setEmail("active.unprofiled.it27@jecrc.ac.in");
+        enabledUnprofiled.setPassword("hashed-password");
+        enabledUnprofiled.setRole(UserRole.STUDENT);
+        enabledUnprofiled.setBranch(com.placement.auth.entity.DepartmentBranch.IT);
+        enabledUnprofiled.setEnabled(true);
+        userRepository.save(enabledUnprofiled);
+
+        User disabledUnprofiled = new User();
+        disabledUnprofiled.setFullName("Disabled Unprofiled");
+        disabledUnprofiled.setEmail("disabled.unprofiled.it27@jecrc.ac.in");
+        disabledUnprofiled.setPassword("hashed-password");
+        disabledUnprofiled.setRole(UserRole.STUDENT);
+        disabledUnprofiled.setBranch(com.placement.auth.entity.DepartmentBranch.IT);
+        disabledUnprofiled.setEnabled(false);
+        userRepository.saveAndFlush(disabledUnprofiled);
+
+        Page<User> result = studentRepository.findUnprofiledStudentUsers(
+                com.placement.auth.entity.DepartmentBranch.IT,
+                null,
+                PageRequest.of(0, 10)
+        );
+
+        assertThat(result.getContent())
+                .extracting(User::getEmail)
+                .containsExactly("active.unprofiled.it27@jecrc.ac.in");
+    }
 }

@@ -75,4 +75,29 @@ class CompanyRepositoryIntegrationTest {
         assertThat(filtered.getTotalElements()).isEqualTo(1);
         assertThat(filtered.getContent().get(0).getUser().getEmail()).isEqualTo("vikram@zenith.io");
     }
+
+    @Test
+    void findUnprofiledCompanyUsers_excludesDisabledAndProfiledUsers() {
+        User enabledUnprofiled = new User();
+        enabledUnprofiled.setFullName("Enabled Company User");
+        enabledUnprofiled.setEmail("enabled.hr@newcorp.io");
+        enabledUnprofiled.setPassword("hashed-password");
+        enabledUnprofiled.setRole(UserRole.COMPANY);
+        enabledUnprofiled.setEnabled(true);
+        userRepository.save(enabledUnprofiled);
+
+        User disabledUnprofiled = new User();
+        disabledUnprofiled.setFullName("Disabled Company User");
+        disabledUnprofiled.setEmail("disabled.hr@oldcorp.io");
+        disabledUnprofiled.setPassword("hashed-password");
+        disabledUnprofiled.setRole(UserRole.COMPANY);
+        disabledUnprofiled.setEnabled(false);
+        userRepository.saveAndFlush(disabledUnprofiled);
+
+        Page<User> result = companyRepository.findUnprofiledCompanyUsers(null, PageRequest.of(0, 10));
+
+        assertThat(result.getContent())
+                .extracting(User::getEmail)
+                .containsExactly("enabled.hr@newcorp.io");
+    }
 }

@@ -1,7 +1,9 @@
 package com.placement.placement.service;
 
+import com.placement.application.repository.ApplicationRepository;
 import com.placement.auth.entity.DepartmentBranch;
 import com.placement.common.exception.BadRequestException;
+import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
@@ -87,6 +89,7 @@ public class PlacementDriveService {
     private final PlacementDriveMapper driveMapper;
     private final DriveEligibilityCalculator eligibilityCalculator;
     private final BranchAccessService branchAccessService;
+    private final ApplicationRepository applicationRepository;
 
     @Transactional
     public PlacementDriveResponse createDrive(PlacementDriveRequest request) {
@@ -191,9 +194,15 @@ public class PlacementDriveService {
 
     @Transactional
     public void deleteDrive(Long driveId) {
-        PlacementDrive drive = driveRepository.findById(driveId)
+        PlacementDrive drive = driveRepository.lockById(driveId)
                 .orElseThrow(() -> new ResourceNotFoundException("Placement drive not found with id: " + driveId));
+
+        if (applicationRepository.existsByDriveId(driveId)) {
+            throw new DuplicateResourceException("Cannot delete placement drive because applications exist");
+        }
+
         driveRepository.delete(drive);
+        driveRepository.flush();
     }
 
     @Transactional(readOnly = true)
@@ -312,6 +321,9 @@ public class PlacementDriveService {
     }
 
     private Company requireEligibleCompany(Long companyId) {
+        // Lock Company before reading detailed state so concurrent deleteCompany cannot bypass the drive-history guard.
+        companyRepository.findByIdForUpdate(companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Company not found with id: " + companyId));
         Company company = companyRepository.findDetailedById(companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Company not found with id: " + companyId));
         assertCompanyEligibleForDrive(company);

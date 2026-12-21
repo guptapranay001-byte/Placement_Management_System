@@ -41,7 +41,7 @@ public class OtpService {
 
         try {
             otpEmailService.sendVerificationOtp(issued.user(), issued.rawOtp());
-        } catch (OtpDeliveryException ex) {
+        } catch (RuntimeException ex) {
             otpPersistenceService.clearFailedDeliverySendState(issued.user().getId(), issued.sentAt(), null);
             throw ex;
         }

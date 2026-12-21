@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
 
@@ -28,20 +29,31 @@ public class RefreshTokenService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final JwtProperties jwtProperties;
     private final OtpProperties otpProperties;
+    private final Clock clock;
 
     public RefreshTokenService(RefreshTokenRepository refreshTokenRepository, JwtProperties jwtProperties) {
-        this(refreshTokenRepository, jwtProperties, defaultRequiredOtpProperties());
+        this(refreshTokenRepository, jwtProperties, defaultRequiredOtpProperties(), Clock.systemUTC());
+    }
+
+    public RefreshTokenService(
+            RefreshTokenRepository refreshTokenRepository,
+            JwtProperties jwtProperties,
+            OtpProperties otpProperties
+    ) {
+        this(refreshTokenRepository, jwtProperties, otpProperties, Clock.systemUTC());
     }
 
     @Autowired
     public RefreshTokenService(
             RefreshTokenRepository refreshTokenRepository,
             JwtProperties jwtProperties,
-            OtpProperties otpProperties
+            OtpProperties otpProperties,
+            Clock clock
     ) {
         this.refreshTokenRepository = refreshTokenRepository;
         this.jwtProperties = jwtProperties;
         this.otpProperties = otpProperties != null ? otpProperties : defaultRequiredOtpProperties();
+        this.clock = clock != null ? clock : Clock.systemUTC();
     }
 
     private static OtpProperties defaultRequiredOtpProperties() {
@@ -120,6 +132,11 @@ public class RefreshTokenService {
     @Transactional
     public void revokeAllUserTokens(Long userId) {
         refreshTokenRepository.revokeAllActiveTokensByUserId(userId);
+    }
+
+    @Transactional
+    public int purgeExpiredTokens() {
+        return refreshTokenRepository.deleteAllExpiredBefore(Instant.now(clock));
     }
 
     private String generateOpaqueToken() {

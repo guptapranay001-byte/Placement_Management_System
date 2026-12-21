@@ -20,7 +20,7 @@ import java.util.Optional;
 public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpecificationExecutor<Student> {
 
     @Override
-    @EntityGraph(attributePaths = {"user"})
+    @EntityGraph(attributePaths = {"user", "academicRecord"})
     Page<Student> findAll(@Nullable Specification<Student> spec, Pageable pageable);
 
     Optional<Student> findByUserId(Long userId);
@@ -31,6 +31,9 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from Student s where s.id = :id")
     Optional<Student> findByIdForUpdate(@Param("id") Long id);
+
+    @Query("select s.user.id from Student s where s.id = :studentId")
+    Optional<Long> findUserIdByStudentId(@Param("studentId") Long studentId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from Student s where s.user.id = :userId")
@@ -52,6 +55,7 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
             value = """
                     select u from User u
                     where u.role = com.placement.auth.entity.UserRole.STUDENT
+                      and u.enabled = true
                       and not exists (select 1 from Student s where s.user.id = u.id)
                       and (:branch is null or u.branch = :branch)
                       and (:searchPattern is null
@@ -61,6 +65,7 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
             countQuery = """
                     select count(u) from User u
                     where u.role = com.placement.auth.entity.UserRole.STUDENT
+                      and u.enabled = true
                       and not exists (select 1 from Student s where s.user.id = u.id)
                       and (:branch is null or u.branch = :branch)
                       and (:searchPattern is null

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -129,6 +130,25 @@ class OtpServiceTest {
 
         assertThat(storedOtp.get().getOtpHash()).isNull();
         assertThat(storedOtp.get().getLastSentAt()).isNull();
+    }
+
+    @Test
+    void registerPendingStudentAndSendOtp_translatesConstraintViolationWithoutPersistingOtpOrSendingMail() {
+        when(userRepository.findByEmailForUpdate("race.it27@jecrc.ac.in")).thenReturn(Optional.empty());
+        when(userRepository.saveAndFlush(any(User.class)))
+                .thenThrow(new DataIntegrityViolationException("uk_users_email"));
+
+        assertThatThrownBy(() -> otpService.registerPendingStudentAndSendOtp(
+                "Race Student",
+                "race.it27@jecrc.ac.in",
+                "$2a$10$encoded",
+                Institution.JECRC_FOUNDATION,
+                DepartmentBranch.IT
+        ))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("An account with this email already exists");
+
+        verifyNoInteractions(otpRepository, otpEmailService);
     }
 
     @Test

@@ -19,6 +19,8 @@ public enum ApplicationStatus {
     private static final Map<ApplicationStatus, Set<ApplicationStatus>> REVIEW_TRANSITIONS;
     private static final Set<ApplicationStatus> WITHDRAWABLE_STATUSES =
             EnumSet.of(APPLIED, UNDER_REVIEW, SHORTLISTED);
+    private static final Set<ApplicationStatus> ATTENDANCE_EXCLUDED_STATUSES =
+            EnumSet.of(REJECTED, WITHDRAWN);
 
     static {
         EnumMap<ApplicationStatus, Set<ApplicationStatus>> map = new EnumMap<>(ApplicationStatus.class);
@@ -45,5 +47,13 @@ public enum ApplicationStatus {
 
     public boolean isTerminal() {
         return this == REJECTED || this == SELECTED || this == WITHDRAWN;
+    }
+
+    public boolean isAttendanceEligible() {
+        return !ATTENDANCE_EXCLUDED_STATUSES.contains(this);
+    }
+
+    public static Set<ApplicationStatus> attendanceExcludedStatuses() {
+        return ATTENDANCE_EXCLUDED_STATUSES;
     }
 }

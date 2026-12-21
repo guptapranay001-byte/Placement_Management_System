@@ -25,6 +25,7 @@ import com.placement.student.repository.StudentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -245,6 +246,9 @@ class InterviewServiceTest {
         interview.setInterviewerEmail("arjun@acme.com");
         interview.setStatus(InterviewStatus.CANCELLED);
 
+        when(interviewRepository.findStudentIdByInterviewId(900L)).thenReturn(Optional.of(100L));
+        when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(student));
+        when(interviewRepository.lockById(900L)).thenReturn(Optional.of(interview));
         when(interviewRepository.findDetailedById(900L)).thenReturn(Optional.of(interview));
         when(interviewRepository.saveAndFlush(any(Interview.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -254,6 +258,12 @@ class InterviewServiceTest {
         assertThatThrownBy(() -> interviewService.updateInterviewStatusByAdmin(900L, completeReq))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Cancelled");
+
+        InOrder lockOrder = inOrder(interviewRepository, studentRepository);
+        lockOrder.verify(interviewRepository).findStudentIdByInterviewId(900L);
+        lockOrder.verify(studentRepository).findByIdForUpdate(100L);
+        lockOrder.verify(interviewRepository).lockById(900L);
+        lockOrder.verify(interviewRepository).findDetailedById(900L);
 
         // Cancelled interview rejects feedback
         InterviewFeedbackRequest feedbackReq = buildFeedbackRequest();
@@ -269,6 +279,55 @@ class InterviewServiceTest {
         assertThat(withFeedback.isFeedbackSubmitted()).isTrue();
         assertThat(withFeedback.getInterviewScore()).isEqualByComparingTo("91.50");
         assertThat(withFeedback.getFeedback().getRecommendation()).isEqualTo(InterviewRecommendation.STRONG_HIRE);
+    }
+
+    @Test
+    void updateAndDeleteInterview_acquireStudentBeforeInterviewLock() {
+        Interview interview = new Interview();
+        interview.setId(900L);
+        interview.setApplication(activeApplication);
+        interview.setRoundName("Tech Round 1");
+        interview.setRoundNumber(1);
+        interview.setInterviewType(InterviewType.TECHNICAL);
+        interview.setInterviewMode(InterviewMode.ONLINE);
+        interview.setScheduledAt(LocalDateTime.now().plusDays(2));
+        interview.setDurationMinutes(60);
+        interview.setMeetingLink("https://meet.acme.com/r1");
+        interview.setInterviewerName("Arjun Rao");
+        interview.setInterviewerEmail("arjun@acme.com");
+        interview.setStatus(InterviewStatus.SCHEDULED);
+
+        when(interviewRepository.findStudentIdByInterviewId(900L)).thenReturn(Optional.of(100L));
+        when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(student));
+        when(interviewRepository.lockById(900L)).thenReturn(Optional.of(interview));
+        when(interviewRepository.findDetailedById(900L)).thenReturn(Optional.of(interview));
+        when(interviewRepository.existsDuplicateRound(eq(500L), eq(1), anyCollection(), eq(900L))).thenReturn(false);
+        when(interviewRepository.findActiveInterviewsForStudent(eq(100L), anyCollection(), eq(900L)))
+                .thenReturn(List.of());
+        when(interviewRepository.saveAndFlush(any(Interview.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateInterviewRequest updateReq = new UpdateInterviewRequest();
+        updateReq.setRoundName("Tech Round 1 Rescheduled");
+        updateReq.setRoundNumber(1);
+        updateReq.setInterviewType(InterviewType.TECHNICAL);
+        updateReq.setInterviewMode(InterviewMode.ONLINE);
+        updateReq.setScheduledAt(LocalDateTime.now().plusDays(4));
+        updateReq.setDurationMinutes(45);
+        updateReq.setMeetingLink("https://meet.acme.com/r1-updated");
+        updateReq.setInterviewerName("Arjun Rao");
+        updateReq.setInterviewerEmail("arjun@acme.com");
+
+        InterviewResponse updated = interviewService.updateInterviewByAdmin(900L, updateReq);
+        assertThat(updated.getStatus()).isEqualTo(InterviewStatus.RESCHEDULED);
+
+        interviewService.deleteInterviewByAdmin(900L);
+
+        InOrder inOrder = inOrder(interviewRepository, studentRepository);
+        inOrder.verify(interviewRepository).findStudentIdByInterviewId(900L);
+        inOrder.verify(studentRepository).findByIdForUpdate(100L);
+        inOrder.verify(interviewRepository).lockById(900L);
+        inOrder.verify(interviewRepository).findDetailedById(900L);
+        inOrder.verify(interviewRepository).delete(interview);
     }
 
     @Test

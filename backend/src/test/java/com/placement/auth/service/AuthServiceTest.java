@@ -15,13 +15,14 @@ import com.placement.config.InstitutionalEmailProperties;
 import com.placement.config.OtpProperties;
 import com.placement.security.JwtService;
 import com.placement.security.UserPrincipal;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -59,8 +60,29 @@ class AuthServiceTest {
     @Spy
     private Clock clock = Clock.fixed(Instant.parse("2026-12-18T12:00:00Z"), ZoneOffset.UTC);
 
-    @InjectMocks
+    private RegistrationPersistenceService registrationPersistenceService;
     private AuthService authService;
+
+    @BeforeEach
+    void setUp() {
+        registrationPersistenceService = new RegistrationPersistenceService(
+                userRepository,
+                jwtService,
+                refreshTokenService,
+                clock
+        );
+        authService = new AuthService(
+                userRepository,
+                passwordEncoder,
+                authenticationManager,
+                jwtService,
+                refreshTokenService,
+                otpService,
+                registrationPersistenceService,
+                otpProperties,
+                institutionalEmailProperties
+        );
+    }
 
     private static OtpProperties defaultRequiredOtpProperties() {
         OtpProperties props = new OtpProperties();
@@ -156,9 +178,9 @@ class AuthServiceTest {
         request.setPassword("StrongPass@123");
         request.setRole(UserRole.COMPANY);
 
-        when(userRepository.existsByEmail("hr@acme.com")).thenReturn(false);
+        when(userRepository.findByEmailForUpdate("hr@acme.com")).thenReturn(Optional.empty());
         when(passwordEncoder.encode("StrongPass@123")).thenReturn("$2a$10$encoded");
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> {
             User u = inv.getArgument(0);
             u.setId(8L);
             return u;
@@ -170,7 +192,7 @@ class AuthServiceTest {
         AuthResponse response = authService.register(request);
 
         ArgumentCaptor<User> savedCaptor = ArgumentCaptor.forClass(User.class);
-        verify(userRepository).save(savedCaptor.capture());
+        verify(userRepository).saveAndFlush(savedCaptor.capture());
 
         assertThat(savedCaptor.getValue().isEmailVerified()).isTrue();
         assertThat(savedCaptor.getValue().getInstitution()).isNull();
@@ -178,6 +200,26 @@ class AuthServiceTest {
         assertThat(response.getAccessToken()).isEqualTo("company-jwt");
         assertThat(response.getRefreshToken()).isEqualTo("company-refresh");
         verifyNoInteractions(otpService);
+    }
+
+    @Test
+    void registerCompany_translatesConstraintViolationIntoDuplicateResourceExceptionWithoutIssuingTokens() {
+        RegisterRequest request = new RegisterRequest();
+        request.setFullName("Acme HR");
+        request.setEmail("hr@acme.com");
+        request.setPassword("StrongPass@123");
+        request.setRole(UserRole.COMPANY);
+
+        when(passwordEncoder.encode("StrongPass@123")).thenReturn("$2a$10$encoded");
+        when(userRepository.findByEmailForUpdate("hr@acme.com")).thenReturn(Optional.empty());
+        when(userRepository.saveAndFlush(any(User.class)))
+                .thenThrow(new DataIntegrityViolationException("uk_users_email"));
+
+        assertThatThrownBy(() -> authService.register(request))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("An account with this email already exists");
+
+        verifyNoInteractions(jwtService, refreshTokenService, otpService);
     }
 
     @Test
@@ -227,9 +269,9 @@ class AuthServiceTest {
         request.setPassword("StrongPass@123");
         request.setRole(UserRole.STUDENT);
 
-        when(userRepository.existsByEmail("pranay.gupta.it27@jecrc.ac.in")).thenReturn(false);
+        when(userRepository.findByEmailForUpdate("pranay.gupta.it27@jecrc.ac.in")).thenReturn(Optional.empty());
         when(passwordEncoder.encode("StrongPass@123")).thenReturn("$2a$10$encoded");
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> {
             User u = inv.getArgument(0);
             u.setId(55L);
             return u;
@@ -241,7 +283,7 @@ class AuthServiceTest {
         AuthResponse response = authService.register(request);
 
         ArgumentCaptor<User> savedCaptor = ArgumentCaptor.forClass(User.class);
-        verify(userRepository).save(savedCaptor.capture());
+        verify(userRepository).saveAndFlush(savedCaptor.capture());
 
         User saved = savedCaptor.getValue();
         assertThat(saved.isEmailVerified()).isTrue();
@@ -253,6 +295,28 @@ class AuthServiceTest {
         assertThat(response.getAccessToken()).isEqualTo("student-jwt");
         assertThat(response.getRefreshToken()).isEqualTo("student-refresh");
         verifyNoInteractions(otpService);
+    }
+
+    @Test
+    void registerStudent_whenOtpDisabled_translatesConstraintViolationIntoDuplicateResourceException() {
+        otpProperties.setVerificationRequired(false);
+
+        RegisterRequest request = new RegisterRequest();
+        request.setFullName("Pranay Gupta");
+        request.setEmail("pranay.gupta.it27@jecrc.ac.in");
+        request.setPassword("StrongPass@123");
+        request.setRole(UserRole.STUDENT);
+
+        when(passwordEncoder.encode("StrongPass@123")).thenReturn("$2a$10$encoded");
+        when(userRepository.findByEmailForUpdate("pranay.gupta.it27@jecrc.ac.in")).thenReturn(Optional.empty());
+        when(userRepository.saveAndFlush(any(User.class)))
+                .thenThrow(new DataIntegrityViolationException("uk_users_email"));
+
+        assertThatThrownBy(() -> authService.register(request))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("An account with this email already exists");
+
+        verifyNoInteractions(jwtService, refreshTokenService, otpService);
     }
 
     @Test

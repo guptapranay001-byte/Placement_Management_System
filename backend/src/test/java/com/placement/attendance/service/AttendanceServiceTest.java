@@ -239,12 +239,88 @@ class AttendanceServiceTest {
     }
 
     @Test
+    void markAndUpdateAttendance_rejectsWithdrawnAndRejectedAndAllowsAllFourEligibleStatuses() {
+        for (ApplicationStatus ineligible : List.of(ApplicationStatus.WITHDRAWN, ApplicationStatus.REJECTED)) {
+            app1.setStatus(ineligible);
+
+            MarkAttendanceRequest markReq = new MarkAttendanceRequest();
+            markReq.setApplicationId(101L);
+            markReq.setStatus(AttendanceStatus.PRESENT);
+            when(applicationRepository.findDetailedById(101L)).thenReturn(Optional.of(app1));
+
+            assertThatThrownBy(() -> attendanceService.markAttendance(1L, markReq))
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining(ineligible.name());
+
+            Attendance existing = new Attendance();
+            existing.setId(88L);
+            existing.setApplication(app1);
+            existing.setAttendanceStatus(AttendanceStatus.PRESENT);
+            existing.setMarkedBy(adminUser);
+            UpdateAttendanceRequest updateReq = new UpdateAttendanceRequest();
+            updateReq.setStatus(AttendanceStatus.ABSENT);
+            when(attendanceRepository.findDetailedById(88L)).thenReturn(Optional.of(existing));
+
+            assertThatThrownBy(() -> attendanceService.updateAttendance(1L, 88L, updateReq))
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining(ineligible.name());
+
+            BulkAttendanceItem i1 = new BulkAttendanceItem();
+            i1.setApplicationId(101L);
+            i1.setStatus(AttendanceStatus.PRESENT);
+            BulkAttendanceItem i2 = new BulkAttendanceItem();
+            i2.setApplicationId(102L);
+            i2.setStatus(AttendanceStatus.ABSENT);
+            app2.setStatus(ApplicationStatus.APPLIED);
+
+            BulkAttendanceRequest bulkReq = new BulkAttendanceRequest();
+            bulkReq.setDriveId(10L);
+            bulkReq.setAttendanceRecords(List.of(i1, i2));
+
+            when(driveRepository.findDetailedById(10L)).thenReturn(Optional.of(acmeDrive));
+            when(applicationRepository.findDetailedByIdIn(Set.of(101L, 102L))).thenReturn(List.of(app1, app2));
+
+            assertThatThrownBy(() -> attendanceService.markBulkAttendance(1L, bulkReq))
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("101");
+        }
+
+        verify(attendanceRepository, never()).saveAndFlush(any());
+        verify(attendanceRepository, never()).saveAllAndFlush(anyList());
+
+        when(attendanceRepository.existsByApplicationId(101L)).thenReturn(false);
+        when(userAccountLookupService.getRequiredUser(1L)).thenReturn(adminUser);
+        when(attendanceRepository.saveAndFlush(any(Attendance.class))).thenAnswer(inv -> {
+            Attendance a = inv.getArgument(0);
+            a.setId(600L);
+            return a;
+        });
+
+        for (ApplicationStatus eligible : List.of(
+                ApplicationStatus.APPLIED,
+                ApplicationStatus.UNDER_REVIEW,
+                ApplicationStatus.SHORTLISTED,
+                ApplicationStatus.SELECTED
+        )) {
+            app1.setStatus(eligible);
+            MarkAttendanceRequest markReq = new MarkAttendanceRequest();
+            markReq.setApplicationId(101L);
+            markReq.setStatus(AttendanceStatus.PRESENT);
+            when(applicationRepository.findDetailedById(101L)).thenReturn(Optional.of(app1));
+
+            AttendanceResponse res = attendanceService.markAttendance(1L, markReq);
+            assertThat(res.getApplicationStatus()).isEqualTo(eligible);
+        }
+    }
+
+    @Test
     void summaries_calculatePercentagesSafelyIncludingZeroRecordAndUnmarkedCases() {
         // Drive summary: 4 applicants, 2 marked (1 PRESENT, 1 ABSENT, 2 unmarked NOT counted as absent)
         Tuple driveCounts = mockTuple(4L, 2L, 1L, 1L);
         when(driveRepository.findDetailedById(10L)).thenReturn(Optional.of(acmeDrive));
-        when(attendanceRepository.fetchDriveAttendanceCounts(10L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT))
-                .thenReturn(driveCounts);
+        when(attendanceRepository.fetchDriveAttendanceCounts(
+                10L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, ApplicationStatus.attendanceExcludedStatuses()
+        )).thenReturn(driveCounts);
 
         DriveAttendanceSummaryResponse driveSummary = attendanceService.getDriveAttendanceSummary(10L);
         assertThat(driveSummary.getTotalApplicants()).isEqualTo(4L);
@@ -257,8 +333,9 @@ class AttendanceServiceTest {
 
         // Zero-applicant drive summary
         Tuple emptyCounts = mockTuple(0L, 0L, 0L, 0L);
-        when(attendanceRepository.fetchDriveAttendanceCounts(10L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT))
-                .thenReturn(emptyCounts);
+        when(attendanceRepository.fetchDriveAttendanceCounts(
+                10L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, ApplicationStatus.attendanceExcludedStatuses()
+        )).thenReturn(emptyCounts);
         DriveAttendanceSummaryResponse emptyDrive = attendanceService.getDriveAttendanceSummary(10L);
         assertThat(emptyDrive.getAttendanceCompletionPercentage()).isEqualByComparingTo("0.00");
         assertThat(emptyDrive.getAppearancePercentage()).isEqualByComparingTo("0.00");
@@ -267,8 +344,9 @@ class AttendanceServiceTest {
         Student student = app1.getStudent();
         when(studentRepository.findByUserId(1000L)).thenReturn(Optional.of(student));
         Tuple studentCounts = mockTuple(5L, 3L, 2L, 1L);
-        when(attendanceRepository.fetchStudentAttendanceCounts(100L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT))
-                .thenReturn(studentCounts);
+        when(attendanceRepository.fetchStudentAttendanceCounts(
+                100L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, ApplicationStatus.attendanceExcludedStatuses()
+        )).thenReturn(studentCounts);
 
         StudentAttendanceSummaryResponse studentSummary = attendanceService.getMyAttendanceSummary(1000L);
         assertThat(studentSummary.getTotalDrivesAppliedFor()).isEqualTo(5L);
@@ -280,8 +358,9 @@ class AttendanceServiceTest {
 
         // Student with 0 marked drives -> 0.00%
         Tuple zeroMarkedCounts = mockTuple(2L, 0L, 0L, 0L);
-        when(attendanceRepository.fetchStudentAttendanceCounts(100L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT))
-                .thenReturn(zeroMarkedCounts);
+        when(attendanceRepository.fetchStudentAttendanceCounts(
+                100L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, ApplicationStatus.attendanceExcludedStatuses()
+        )).thenReturn(zeroMarkedCounts);
         assertThat(attendanceService.getMyAttendanceSummary(1000L).getOverallAppearancePercentage())
                 .isEqualByComparingTo("0.00");
     }

@@ -85,15 +85,19 @@ class AttendanceRepositoryIntegrationTest {
         Student s1 = saveStudent("s1.q.att@college.edu", "S1", "23BCON402");
         Student s2 = saveStudent("s2.q.att@college.edu", "S2", "23BCON403");
         Student s3 = saveStudent("s3.q.att@college.edu", "S3", "23BCON404");
+        Student s4 = saveStudent("s4.q.att@college.edu", "S4", "23BCON405");
 
         Company c1 = saveCompany("hr@c2-att.com", "XYZ Corp");
         PlacementDrive drive1 = saveDrive(c1, "SDE", DriveStatus.COMPLETED);
         PlacementDrive drive2 = saveDrive(c1, "QA", DriveStatus.OPEN);
+        PlacementDrive drive3 = saveDrive(c1, "DevOps", DriveStatus.OPEN);
 
         Application a1 = saveApp(s1, drive1, ApplicationStatus.SELECTED);
-        Application a2 = saveApp(s2, drive1, ApplicationStatus.REJECTED);
-        Application a3 = saveApp(s3, drive1, ApplicationStatus.WITHDRAWN); // Unmarked applicant on drive1
-        Application a4 = saveApp(s1, drive2, ApplicationStatus.APPLIED);   // Unmarked drive for s1
+        Application a2 = saveApp(s2, drive1, ApplicationStatus.REJECTED);  // historical attendance preserved, excluded from summary
+        Application a3 = saveApp(s3, drive1, ApplicationStatus.WITHDRAWN); // excluded from summary
+        Application a4 = saveApp(s4, drive1, ApplicationStatus.SHORTLISTED); // eligible, unmarked on drive1
+        Application a5 = saveApp(s1, drive2, ApplicationStatus.APPLIED);     // unmarked drive for s1
+        Application a6 = saveApp(s1, drive3, ApplicationStatus.WITHDRAWN);   // withdrawn drive for s1 (even with historical row)
 
         LocalDateTime now = LocalDateTime.of(2026, 12, 21, 10, 0);
 
@@ -113,23 +117,42 @@ class AttendanceRepositoryIntegrationTest {
         att2.setUpdatedAt(now.plusHours(1));
         attendanceRepository.saveAndFlush(att2);
 
-        // Drive 1: 3 applicants total, 2 marked (1 PRESENT, 1 ABSENT, 1 unmarked NOT counted as absent)
-        Tuple driveCounts = attendanceRepository.fetchDriveAttendanceCounts(
-                drive1.getId(), AttendanceStatus.PRESENT, AttendanceStatus.ABSENT
-        );
-        assertThat(driveCounts.get(0, Number.class).longValue()).isEqualTo(3L);
-        assertThat(driveCounts.get(1, Number.class).longValue()).isEqualTo(2L);
-        assertThat(driveCounts.get(2, Number.class).longValue()).isEqualTo(1L);
-        assertThat(driveCounts.get(3, Number.class).longValue()).isEqualTo(1L);
+        Attendance att3 = new Attendance();
+        att3.setApplication(a6);
+        att3.setAttendanceStatus(AttendanceStatus.ABSENT);
+        att3.setMarkedBy(admin);
+        att3.setCreatedAt(now.plusHours(2));
+        att3.setUpdatedAt(now.plusHours(2));
+        attendanceRepository.saveAndFlush(att3);
 
-        // Student s1: 2 applied (drive1 + drive2), 1 marked PRESENT
+        // Drive 1: 2 eligible applicants (a1 SELECTED, a4 SHORTLISTED); a2 REJECTED & a3 WITHDRAWN excluded
+        // Eligible counts: totalApplicants=2, totalMarked=1, totalPresent=1, totalAbsent=0
+        Tuple driveCounts = attendanceRepository.fetchDriveAttendanceCounts(
+                drive1.getId(),
+                AttendanceStatus.PRESENT,
+                AttendanceStatus.ABSENT,
+                ApplicationStatus.attendanceExcludedStatuses()
+        );
+        assertThat(driveCounts.get(0, Number.class).longValue()).isEqualTo(2L);
+        assertThat(driveCounts.get(1, Number.class).longValue()).isEqualTo(1L);
+        assertThat(driveCounts.get(2, Number.class).longValue()).isEqualTo(1L);
+        assertThat(driveCounts.get(3, Number.class).longValue()).isEqualTo(0L);
+
+        // Student s1: 2 eligible applied (a1 SELECTED, a5 APPLIED); a6 WITHDRAWN excluded -> totalApplied=2, marked=1 PRESENT
         Tuple s1Counts = attendanceRepository.fetchStudentAttendanceCounts(
-                s1.getId(), AttendanceStatus.PRESENT, AttendanceStatus.ABSENT
+                s1.getId(),
+                AttendanceStatus.PRESENT,
+                AttendanceStatus.ABSENT,
+                ApplicationStatus.attendanceExcludedStatuses()
         );
         assertThat(s1Counts.get(0, Number.class).longValue()).isEqualTo(2L);
         assertThat(s1Counts.get(1, Number.class).longValue()).isEqualTo(1L);
         assertThat(s1Counts.get(2, Number.class).longValue()).isEqualTo(1L);
         assertThat(s1Counts.get(3, Number.class).longValue()).isEqualTo(0L);
+
+        // Historical Attendance rows on REJECTED/WITHDRAWN applications remain intact
+        assertThat(attendanceRepository.existsById(att2.getId())).isTrue();
+        assertThat(attendanceRepository.existsById(att3.getId())).isTrue();
 
         // Filtered specification query
         Page<Attendance> filtered = attendanceRepository.findAll(

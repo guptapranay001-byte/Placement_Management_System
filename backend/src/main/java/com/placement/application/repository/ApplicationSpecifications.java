@@ -105,8 +105,8 @@ public final class ApplicationSpecifications {
         }
         if (branch != null && !branch.isBlank()) {
             predicates.add(cb.equal(
-                    cb.lower(root.get("student").get("branch")),
-                    branch.trim().toLowerCase(Locale.ROOT)
+                    root.get("student").get("branch"),
+                    branch.trim().toUpperCase(Locale.ROOT)
             ));
         }
         if (graduationYear != null) {

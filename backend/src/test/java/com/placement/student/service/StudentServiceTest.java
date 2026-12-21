@@ -1,15 +1,20 @@
 package com.placement.student.service;
 
+import com.placement.application.repository.ApplicationRepository;
 import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.auth.service.RefreshTokenService;
 import com.placement.auth.service.UserAccountLookupService;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
+import com.placement.resume.entity.Resume;
+import com.placement.resume.repository.ResumeRepository;
+import com.placement.resume.service.ResumeStorageService;
 import com.placement.security.AdminScope;
 import com.placement.security.AdminScopeResolver;
 import com.placement.security.BranchAccessService;
@@ -20,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -51,6 +57,18 @@ class StudentServiceTest {
     @Mock
     private AdminScopeResolver adminScopeResolver;
 
+    @Mock
+    private ApplicationRepository applicationRepository;
+
+    @Mock
+    private ResumeRepository resumeRepository;
+
+    @Mock
+    private ResumeStorageService resumeStorageService;
+
+    @Mock
+    private RefreshTokenService refreshTokenService;
+
     private BranchAccessService branchAccessService;
     private ProfileCompletionCalculator completionCalculator;
     private StudentMapper studentMapper;
@@ -65,7 +83,15 @@ class StudentServiceTest {
         completionCalculator = new ProfileCompletionCalculator();
         studentMapper = new StudentMapper(completionCalculator);
         studentService = new StudentService(
-                studentRepository, userAccountLookupService, completionCalculator, studentMapper, branchAccessService
+                studentRepository,
+                userAccountLookupService,
+                completionCalculator,
+                studentMapper,
+                branchAccessService,
+                applicationRepository,
+                resumeRepository,
+                resumeStorageService,
+                refreshTokenService
         );
 
         superScope = new AdminScope(1L, UserRole.SUPER_ADMIN, null);
@@ -229,10 +255,83 @@ class StudentServiceTest {
     @Test
     void deleteStudent_throwsWhenNotFound() {
         when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
-        when(studentRepository.findById(404L)).thenReturn(Optional.empty());
+        when(studentRepository.findUserIdByStudentId(404L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> studentService.deleteStudent(1L, 404L))
                 .isInstanceOf(ResourceNotFoundException.class);
+        verifyNoInteractions(applicationRepository, resumeRepository, resumeStorageService, refreshTokenService);
+    }
+
+    @Test
+    void deleteStudent_rejectsWithConflictWhenApplicationsExistAndLocksUserBeforeStudent() {
+        Student student = new Student();
+        student.setId(101L);
+        student.setUser(studentUser);
+
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(studentRepository.findUserIdByStudentId(101L)).thenReturn(Optional.of(11L));
+        when(userAccountLookupService.getRequiredUserForUpdate(11L)).thenReturn(studentUser);
+        when(studentRepository.findByIdForUpdate(101L)).thenReturn(Optional.of(student));
+        when(applicationRepository.existsByStudentId(101L)).thenReturn(true);
+
+        assertThatThrownBy(() -> studentService.deleteStudent(1L, 101L))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Cannot delete student because application history exists");
+
+        assertThat(studentUser.isEnabled()).isTrue();
+        InOrder inOrder = inOrder(userAccountLookupService, studentRepository, applicationRepository);
+        inOrder.verify(studentRepository).findUserIdByStudentId(101L);
+        inOrder.verify(userAccountLookupService).getRequiredUserForUpdate(11L);
+        inOrder.verify(studentRepository).findByIdForUpdate(101L);
+        inOrder.verify(applicationRepository).existsByStudentId(101L);
+        verify(studentRepository, never()).delete(any(Student.class));
+        verifyNoInteractions(resumeRepository, resumeStorageService, refreshTokenService);
+    }
+
+    @Test
+    void deleteStudent_deletesResumesDisablesUserRevokesTokensAndCleansUpFiles() {
+        Student student = new Student();
+        student.setId(101L);
+        student.setUser(studentUser);
+
+        Resume v2 = new Resume();
+        v2.setId(22L);
+        v2.setStorageKey("students/101/v2.pdf");
+        Resume v1 = new Resume();
+        v1.setId(21L);
+        v1.setStorageKey("students/101/v1.pdf");
+        List<Resume> resumes = List.of(v2, v1);
+
+        when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
+        when(studentRepository.findUserIdByStudentId(101L)).thenReturn(Optional.of(11L));
+        when(userAccountLookupService.getRequiredUserForUpdate(11L)).thenReturn(studentUser);
+        when(studentRepository.findByIdForUpdate(101L)).thenReturn(Optional.of(student));
+        when(applicationRepository.existsByStudentId(101L)).thenReturn(false);
+        when(resumeRepository.findAllByStudentIdOrderByVersionNumberDesc(101L)).thenReturn(resumes);
+
+        studentService.deleteStudent(1L, 101L);
+
+        assertThat(studentUser.isEnabled()).isFalse();
+        InOrder inOrder = inOrder(
+                userAccountLookupService,
+                studentRepository,
+                applicationRepository,
+                resumeRepository,
+                refreshTokenService,
+                resumeStorageService
+        );
+        inOrder.verify(studentRepository).findUserIdByStudentId(101L);
+        inOrder.verify(userAccountLookupService).getRequiredUserForUpdate(11L);
+        inOrder.verify(studentRepository).findByIdForUpdate(101L);
+        inOrder.verify(applicationRepository).existsByStudentId(101L);
+        inOrder.verify(resumeRepository).findAllByStudentIdOrderByVersionNumberDesc(101L);
+        inOrder.verify(resumeRepository).deleteAll(resumes);
+        inOrder.verify(resumeRepository).flush();
+        inOrder.verify(studentRepository).delete(student);
+        inOrder.verify(studentRepository).flush();
+        inOrder.verify(refreshTokenService).revokeAllUserTokens(11L);
+        inOrder.verify(resumeStorageService).deleteRequired("students/101/v2.pdf");
+        inOrder.verify(resumeStorageService).deleteRequired("students/101/v1.pdf");
     }
 
     @Test
@@ -432,6 +531,39 @@ class StudentServiceTest {
         assertThatThrownBy(() -> studentService.listUnprofiledStudentUsers(1L, null, null, invalidSort))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Unsupported sort field 'password'");
+    }
+
+    @Test
+    void fallbackBranchPersistence_enforcesEightOfficialBranchesAndRejectsAi() {
+        User nonFoundationUser = new User();
+        nonFoundationUser.setId(91L);
+        nonFoundationUser.setFullName("Fallback Student");
+        nonFoundationUser.setEmail("fallback@college.edu");
+        nonFoundationUser.setRole(UserRole.STUDENT);
+        nonFoundationUser.setBranch(null);
+
+        when(userAccountLookupService.getRequiredUserForUpdate(91L)).thenReturn(nonFoundationUser);
+        when(studentRepository.existsByUserId(91L)).thenReturn(false);
+        when(studentRepository.existsByEnrollmentNumberIgnoreCase("23BCON009")).thenReturn(false);
+
+        StudentProfileRequest aiReq = buildValidProfileRequest();
+        aiReq.getAcademicDetails().setBranch("AI");
+        assertThatThrownBy(() -> studentService.createOwnProfile(91L, aiReq))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Unsupported branch code 'AI'");
+
+        when(studentRepository.saveAndFlush(any(Student.class))).thenAnswer(inv -> {
+            Student s = inv.getArgument(0);
+            s.setId(301L);
+            return s;
+        });
+
+        for (DepartmentBranch officialBranch : DepartmentBranch.values()) {
+            StudentProfileRequest validReq = buildValidProfileRequest();
+            validReq.getAcademicDetails().setBranch(" " + officialBranch.getCode().toLowerCase() + " ");
+            StudentProfileResponse saved = studentService.createOwnProfile(91L, validReq);
+            assertThat(saved.getAcademicDetails().getBranch()).isEqualTo(officialBranch.getCode());
+        }
     }
 
     @Test

@@ -304,6 +304,158 @@ class AttendanceModuleIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void attendanceEligibilityAndSummaryExclusions_rejectIneligibleStatusesAndPreserveHistory() throws Exception {
+        String adminToken = createAdminAndLogin("att.pt005.admin@college.edu");
+        String companyToken = registerAndExtractToken("PT005 HR", "hr@pt005-att.com", UserRole.COMPANY);
+        long companyId = setupVerifiedCompany(adminToken, companyToken, "PT005 Corp");
+
+        String s1Token = registerAndExtractToken("Student One", "s1.pt005.cse27@jecrc.ac.in", UserRole.STUDENT);
+        String s2Token = registerAndExtractToken("Student Two", "s2.pt005.it27@jecrc.ac.in", UserRole.STUDENT);
+        String s3Token = registerAndExtractToken("Student Three", "s3.pt005.aids27@jecrc.ac.in", UserRole.STUDENT);
+        String s4Token = registerAndExtractToken("Student Four", "s4.pt005.cse27@jecrc.ac.in", UserRole.STUDENT);
+        String s5Token = registerAndExtractToken("Student Five", "s5.pt005.it27@jecrc.ac.in", UserRole.STUDENT);
+        String s6Token = registerAndExtractToken("Student Six", "s6.pt005.aids27@jecrc.ac.in", UserRole.STUDENT);
+        setupVerifiedStudent(adminToken, s1Token, "23BCON601");
+        setupVerifiedStudent(adminToken, s2Token, "23BCON602");
+        setupVerifiedStudent(adminToken, s3Token, "23BCON603");
+        setupVerifiedStudent(adminToken, s4Token, "23BCON604");
+        setupVerifiedStudent(adminToken, s5Token, "23BCON605");
+        setupVerifiedStudent(adminToken, s6Token, "23BCON606");
+
+        long driveId = createOpenDrive(adminToken, companyId, "Platform Engineer");
+        long extraDriveId = createOpenDrive(adminToken, companyId, "Security Engineer");
+
+        long appApplied = applyToDrive(s1Token, driveId);
+        long appUnderReview = applyToDrive(s2Token, driveId);
+        long appShortlisted = applyToDrive(s3Token, driveId);
+        long appSelected = applyToDrive(s4Token, driveId);
+        long appWithdrawn = applyToDrive(s5Token, driveId);
+        long appRejected = applyToDrive(s6Token, driveId);
+        long s1WithdrawnOtherDrive = applyToDrive(s1Token, extraDriveId);
+
+        transactionTemplate.executeWithoutResult(status -> {
+            var u = applicationRepository.findById(appUnderReview).orElseThrow();
+            u.setStatus(ApplicationStatus.UNDER_REVIEW);
+            applicationRepository.saveAndFlush(u);
+
+            var sh = applicationRepository.findById(appShortlisted).orElseThrow();
+            sh.setStatus(ApplicationStatus.SHORTLISTED);
+            applicationRepository.saveAndFlush(sh);
+
+            var se = applicationRepository.findById(appSelected).orElseThrow();
+            se.setStatus(ApplicationStatus.SELECTED);
+            applicationRepository.saveAndFlush(se);
+
+            var wd = applicationRepository.findById(appWithdrawn).orElseThrow();
+            wd.setStatus(ApplicationStatus.WITHDRAWN);
+            applicationRepository.saveAndFlush(wd);
+
+            var rj = applicationRepository.findById(appRejected).orElseThrow();
+            rj.setStatus(ApplicationStatus.REJECTED);
+            applicationRepository.saveAndFlush(rj);
+
+            var s1Wd = applicationRepository.findById(s1WithdrawnOtherDrive).orElseThrow();
+            s1Wd.setStatus(ApplicationStatus.WITHDRAWN);
+            applicationRepository.saveAndFlush(s1Wd);
+        });
+
+        // 1. Single mark rejected for WITHDRAWN and REJECTED
+        for (long ineligibleId : List.of(appWithdrawn, appRejected)) {
+            MarkAttendanceRequest badMark = new MarkAttendanceRequest();
+            badMark.setApplicationId(ineligibleId);
+            badMark.setStatus(AttendanceStatus.PRESENT);
+            mockMvc.perform(post("/api/v1/attendance")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(badMark)))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(attendanceRepository.count()).isZero();
+
+        // 2. Bulk mark containing eligible + WITHDRAWN/REJECTED fails atomically with 0 partial writes
+        BulkAttendanceItem validBulkItem = new BulkAttendanceItem();
+        validBulkItem.setApplicationId(appApplied);
+        validBulkItem.setStatus(AttendanceStatus.PRESENT);
+        BulkAttendanceItem withdrawnBulkItem = new BulkAttendanceItem();
+        withdrawnBulkItem.setApplicationId(appWithdrawn);
+        withdrawnBulkItem.setStatus(AttendanceStatus.ABSENT);
+
+        BulkAttendanceRequest mixedBulk = new BulkAttendanceRequest();
+        mixedBulk.setDriveId(driveId);
+        mixedBulk.setAttendanceRecords(List.of(validBulkItem, withdrawnBulkItem));
+        mockMvc.perform(post("/api/v1/attendance/bulk")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(mixedBulk)))
+                .andExpect(status().isBadRequest());
+        assertThat(attendanceRepository.count()).isZero();
+
+        // 3. Bulk mark succeeds for all 4 eligible statuses (APPLIED, UNDER_REVIEW, SHORTLISTED, SELECTED)
+        BulkAttendanceItem iUnderReview = new BulkAttendanceItem();
+        iUnderReview.setApplicationId(appUnderReview);
+        iUnderReview.setStatus(AttendanceStatus.PRESENT);
+        BulkAttendanceItem iShortlisted = new BulkAttendanceItem();
+        iShortlisted.setApplicationId(appShortlisted);
+        iShortlisted.setStatus(AttendanceStatus.ABSENT);
+        BulkAttendanceItem iSelected = new BulkAttendanceItem();
+        iSelected.setApplicationId(appSelected);
+        iSelected.setStatus(AttendanceStatus.PRESENT);
+
+        BulkAttendanceRequest eligibleBulk = new BulkAttendanceRequest();
+        eligibleBulk.setDriveId(driveId);
+        eligibleBulk.setAttendanceRecords(List.of(validBulkItem, iUnderReview, iShortlisted, iSelected));
+        MvcResult okBulkRes = mockMvc.perform(post("/api/v1/attendance/bulk")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(eligibleBulk)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.totalMarked").value(4))
+                .andReturn();
+        long s2AttendanceId = objectMapper.readTree(okBulkRes.getResponse().getContentAsString())
+                .path("data").path("records").get(1).path("id").asLong();
+
+        // 4. Transition s2's previously marked application to REJECTED -> historical row preserved, update rejected, summary updated
+        transactionTemplate.executeWithoutResult(status -> {
+            var rjLater = applicationRepository.findById(appUnderReview).orElseThrow();
+            rjLater.setStatus(ApplicationStatus.REJECTED);
+            applicationRepository.saveAndFlush(rjLater);
+        });
+        assertThat(attendanceRepository.existsById(s2AttendanceId)).isTrue();
+
+        UpdateAttendanceRequest updateOnRejected = new UpdateAttendanceRequest();
+        updateOnRejected.setStatus(AttendanceStatus.ABSENT);
+        mockMvc.perform(put("/api/v1/attendance/{id}", s2AttendanceId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(updateOnRejected)))
+                .andExpect(status().isBadRequest());
+
+        // Drive summary: 3 remaining eligible apps (APPLIED PRESENT, SHORTLISTED ABSENT, SELECTED PRESENT)
+        // appWithdrawn, appRejected, and now-REJECTED appUnderReview (with preserved historical row) are excluded
+        mockMvc.perform(get("/api/v1/attendance/drives/{driveId}/summary", driveId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalApplicants").value(3))
+                .andExpect(jsonPath("$.data.totalMarked").value(3))
+                .andExpect(jsonPath("$.data.totalPresent").value(2))
+                .andExpect(jsonPath("$.data.totalAbsent").value(1))
+                .andExpect(jsonPath("$.data.unmarkedCount").value(0))
+                .andExpect(jsonPath("$.data.attendanceCompletionPercentage").value(100.0))
+                .andExpect(jsonPath("$.data.appearancePercentage").value(66.67));
+
+        // Student s1 summary excludes s1WithdrawnOtherDrive on extraDriveId
+        mockMvc.perform(get("/api/v1/attendance/me/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + s1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalDrivesAppliedFor").value(1))
+                .andExpect(jsonPath("$.data.totalDrivesWithAttendanceMarked").value(1))
+                .andExpect(jsonPath("$.data.totalDrivesAppearedFor").value(1))
+                .andExpect(jsonPath("$.data.totalDrivesMarkedAbsent").value(0))
+                .andExpect(jsonPath("$.data.pendingUnmarkedAttendanceCount").value(0))
+                .andExpect(jsonPath("$.data.overallAppearancePercentage").value(100.0));
+    }
+
     private void updateDriveStatus(String adminToken, long driveId, DriveStatus statusValue) throws Exception {
         DriveStatusUpdateRequest req = new DriveStatusUpdateRequest();
         req.setStatus(statusValue);
