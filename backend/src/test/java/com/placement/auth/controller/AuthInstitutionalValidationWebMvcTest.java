@@ -8,6 +8,7 @@ import com.placement.auth.dto.UserSummaryResponse;
 import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.UserRole;
+import com.placement.auth.service.AuthRateLimiterService;
 import com.placement.auth.service.AuthService;
 import com.placement.config.CorsConfig;
 import com.placement.config.CorsProperties;
@@ -58,6 +59,9 @@ class AuthInstitutionalValidationWebMvcTest {
 
     @MockitoBean
     private AuthService authService;
+
+    @MockitoBean
+    private AuthRateLimiterService authRateLimiterService;
 
     @MockitoBean
     private JwtService jwtService;

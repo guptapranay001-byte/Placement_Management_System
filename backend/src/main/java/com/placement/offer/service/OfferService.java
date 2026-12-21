@@ -9,6 +9,7 @@ import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
 import com.placement.common.util.PdfFileSupport;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.repository.CompanyRepository;
@@ -43,6 +44,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Business logic for offer creation, draft editing, release, scheduled/on-read expiry,
@@ -58,6 +60,26 @@ public class OfferService {
             OfferStatus.PENDING,
             OfferStatus.ACCEPTED
     );
+
+    private static final Set<String> ALLOWED_SORT_PROPERTIES = Set.of(
+            "id",
+            "jobTitle",
+            "employmentType",
+            "workLocation",
+            "ctcLpa",
+            "baseSalary",
+            "offerReleaseDate",
+            "offerExpiryDate",
+            "expectedJoiningDate",
+            "status",
+            "respondedAt",
+            "withdrawnAt",
+            "createdAt",
+            "updatedAt"
+    );
+
+    private static final String ALLOWED_SORT_LIST =
+            "id, jobTitle, employmentType, workLocation, ctcLpa, baseSalary, offerReleaseDate, offerExpiryDate, expectedJoiningDate, status, respondedAt, withdrawnAt, createdAt, updatedAt";
 
     private final OfferRepository offerRepository;
     private final ApplicationRepository applicationRepository;
@@ -110,6 +132,7 @@ public class OfferService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable);
         validateFilterRanges(minCtcLpa, maxCtcLpa, releaseFrom, releaseTo, expiryFrom, expiryTo);
         LocalDateTime referenceTime = now();
         Specification<Offer> spec = OfferSpecifications.filterForAdmin(
@@ -196,6 +219,7 @@ public class OfferService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable);
         validateFilterRanges(minCtcLpa, maxCtcLpa, releaseFrom, releaseTo, expiryFrom, expiryTo);
         Company company = requireCompanyByUserId(companyUserId);
         if (driveId != null) {
@@ -268,6 +292,7 @@ public class OfferService {
 
     @Transactional(readOnly = true)
     public PagedResponse<OfferSummaryResponse> listMyOffers(Long userId, OfferStatus status, Pageable pageable) {
+        validateSort(pageable);
         Student student = requireStudentByUserId(userId);
         LocalDateTime referenceTime = now();
         Specification<Offer> spec = OfferSpecifications.filterForStudent(student.getId(), status, referenceTime);
@@ -672,5 +697,9 @@ public class OfferService {
         }
         String trimmed = request.getResponseRemarks().trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private void validateSort(Pageable pageable) {
+        SortValidationUtil.validateSort(pageable, ALLOWED_SORT_PROPERTIES, ALLOWED_SORT_LIST);
     }
 }

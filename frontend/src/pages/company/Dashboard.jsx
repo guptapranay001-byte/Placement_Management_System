@@ -26,6 +26,7 @@ import { companyService } from '../../services/companyService';
 import { applicationService } from '../../services/applicationService';
 import { notificationService } from '../../services/notificationService';
 import { parseApiError } from '../../utils/apiError';
+import { getSafeExternalUrl } from '../../utils/urlUtils';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { formatDateTime } from '../../features/placement/driveFormatters';
 import {
@@ -250,17 +251,21 @@ export default function Dashboard() {
                 <span>
                   {formatCompanySize(profile?.companySize || companyInfo?.companySize)}
                 </span>
-                {(profile?.website || companyInfo?.website) && (
-                  <a
-                    href={profile?.website || companyInfo?.website}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
-                  >
-                    <Globe className="h-3.5 w-3.5" />
-                    Website
-                  </a>
-                )}
+                {(() => {
+                  const safeWebsiteUrl = getSafeExternalUrl(profile?.website || companyInfo?.website);
+                  if (!safeWebsiteUrl) return null;
+                  return (
+                    <a
+                      href={safeWebsiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      Website
+                    </a>
+                  );
+                })()}
               </div>
             </div>
           </div>

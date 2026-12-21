@@ -76,7 +76,7 @@ public record AdminScope(
             return true;
         }
         if (eligibleBranches == null || eligibleBranches.isEmpty()) {
-            return true;
+            return false;
         }
         return eligibleBranches.stream()
                 .map(DepartmentBranch::fromCode)

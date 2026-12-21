@@ -20,6 +20,7 @@ import {
 import { interviewService } from '../../services/interviewService';
 import { applicationService } from '../../services/applicationService';
 import { parseApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { formatDateTime, formatEnumLabel } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import {
@@ -99,11 +100,9 @@ export default function Interviews() {
 
   const loadApplicantOptions = useCallback(async () => {
     try {
-      const response = await applicationService.getCompanyApplications({
-        page: 0,
-        size: 200,
-      });
-      const allApps = response?.content || [];
+      const allApps = await fetchAllPages((pageParams) =>
+        applicationService.getCompanyApplications(pageParams)
+      );
       setDriveOptions(dedupeDrivesFromApplications(allApps));
       setEligibleApplications(
         allApps.filter((app) => canScheduleInterviewForApplicationStatus(app.status))

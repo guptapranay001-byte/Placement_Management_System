@@ -121,14 +121,7 @@ export default function DriveDetails() {
 
   useEffect(() => {
     loadDriveDetails();
-    const eligibilityItems = buildEligibilityRequirementItems({
-    drive,
-    eligibility,
-    studentProfile,
-  });
-  const metRequirements = eligibilityItems.filter((item) => item.passed);
-
-  return () => {
+    return () => {
       activeRequestIdRef.current += 1;
     };
   }, [loadDriveDetails]);
@@ -217,14 +210,7 @@ export default function DriveDetails() {
   };
 
   if (loading) {
-    const eligibilityItems = buildEligibilityRequirementItems({
-    drive,
-    eligibility,
-    studentProfile,
-  });
-  const metRequirements = eligibilityItems.filter((item) => item.passed);
-
-  return (
+    return (
       <div
         role="status"
         aria-live="polite"
@@ -244,14 +230,7 @@ export default function DriveDetails() {
       retryable: true,
     };
 
-    const eligibilityItems = buildEligibilityRequirementItems({
-    drive,
-    eligibility,
-    studentProfile,
-  });
-  const metRequirements = eligibilityItems.filter((item) => item.passed);
-
-  return (
+    return (
       <div className="mx-auto max-w-3xl space-y-4">
         <Link
           to="/student/drives"
@@ -738,13 +717,6 @@ export default function DriveDetails() {
 }
 
 function DetailStat({ icon: Icon, label, value }) {
-  const eligibilityItems = buildEligibilityRequirementItems({
-    drive,
-    eligibility,
-    studentProfile,
-  });
-  const metRequirements = eligibilityItems.filter((item) => item.passed);
-
   return (
     <div className="flex items-start gap-2.5">
       <div className="rounded-lg bg-slate-100 p-2 text-slate-600">
@@ -759,13 +731,6 @@ function DetailStat({ icon: Icon, label, value }) {
 }
 
 function EligibilityRow({ label, requiredValue, studentValue, passed }) {
-  const eligibilityItems = buildEligibilityRequirementItems({
-    drive,
-    eligibility,
-    studentProfile,
-  });
-  const metRequirements = eligibilityItems.filter((item) => item.passed);
-
   return (
     <li className="rounded-lg bg-slate-50 px-3 py-2">
       <div className="flex items-center justify-between gap-2">

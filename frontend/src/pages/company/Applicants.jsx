@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { applicationService } from '../../services/applicationService';
 import { parseApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { formatDateTime } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { APPLICATION_STATUS_OPTIONS } from '../../features/application/applicationUtils';
@@ -65,11 +66,10 @@ export default function Applicants() {
 
   const loadDriveOptions = useCallback(async () => {
     try {
-      const response = await applicationService.getCompanyApplications({
-        page: 0,
-        size: 200,
-      });
-      setDriveOptions(dedupeDrivesFromApplications(response?.content || []));
+      const allApps = await fetchAllPages((pageParams) =>
+        applicationService.getCompanyApplications(pageParams)
+      );
+      setDriveOptions(dedupeDrivesFromApplications(allApps));
     } catch {
       setDriveOptions([]);
     }

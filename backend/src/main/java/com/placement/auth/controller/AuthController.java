@@ -1,11 +1,13 @@
 package com.placement.auth.controller;
 
 import com.placement.auth.dto.*;
+import com.placement.auth.service.AuthRateLimiterService;
 import com.placement.auth.service.AuthService;
 import com.placement.common.response.ApiResponse;
 import com.placement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -23,10 +25,15 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
+    private final AuthRateLimiterService authRateLimiterService;
 
     @PostMapping("/register")
     @Operation(summary = "Register a STUDENT or COMPANY account")
-    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> register(
+            @Valid @RequestBody RegisterRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        authRateLimiterService.checkRegister(httpRequest);
         AuthResponse response = authService.register(request);
         String message = response.isVerificationRequired()
                 ? "Account created. Please verify your institutional email using the 6-digit OTP sent to your email."
@@ -60,14 +67,22 @@ public class AuthController {
 
     @PostMapping("/login")
     @Operation(summary = "Authenticate with email and password")
-    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> login(
+            @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        authRateLimiterService.checkLogin(httpRequest, request.getEmail());
         AuthResponse response = authService.login(request);
         return ResponseEntity.ok(ApiResponse.ok("Login successful", response));
     }
 
     @PostMapping("/refresh")
     @Operation(summary = "Rotate refresh token and issue a new JWT access token")
-    public ResponseEntity<ApiResponse<AuthResponse>> refresh(@Valid @RequestBody RefreshTokenRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> refresh(
+            @Valid @RequestBody RefreshTokenRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        authRateLimiterService.checkRefresh(httpRequest);
         AuthResponse response = authService.refreshToken(request);
         return ResponseEntity.ok(ApiResponse.ok("Access token refreshed", response));
     }

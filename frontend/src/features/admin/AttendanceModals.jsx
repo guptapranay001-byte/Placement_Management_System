@@ -9,6 +9,7 @@ import {
 import { applicationService } from '../../services/applicationService';
 import { attendanceService } from '../../services/attendanceService';
 import { parseApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { formatDateTime } from '../placement/driveFormatters';
 import {
@@ -63,13 +64,17 @@ export function SingleAttendanceModal({
     (async () => {
       setLoadingApplicants(true);
       const [appRes, attRes] = await Promise.allSettled([
-        applicationService.getAdminDriveApplicants(Number(driveId), { page: 0, size: 200 }),
-        attendanceService.listDriveAttendance(Number(driveId), { page: 0, size: 200 }),
+        fetchAllPages((pageParams) =>
+          applicationService.getAdminDriveApplicants(Number(driveId), pageParams)
+        ),
+        fetchAllPages((pageParams) =>
+          attendanceService.listDriveAttendance(Number(driveId), pageParams)
+        ),
       ]);
       if (!active) return;
-      setApplicants(appRes.status === 'fulfilled' ? appRes.value?.content || [] : []);
+      setApplicants(appRes.status === 'fulfilled' ? appRes.value || [] : []);
       const markedSet = new Set(
-        (attRes.status === 'fulfilled' ? attRes.value?.content || [] : []).map(
+        (attRes.status === 'fulfilled' ? attRes.value || [] : []).map(
           (r) => r.applicationId
         )
       );
@@ -287,16 +292,20 @@ export function BulkAttendanceModal({
       setLoadingRoster(true);
       setRosterError('');
       try {
-        const [appsRes, attRes] = await Promise.all([
-          applicationService.getAdminDriveApplicants(Number(driveId), { page: 0, size: 200 }),
-          attendanceService.listDriveAttendance(Number(driveId), { page: 0, size: 200 }),
+        const [allApps, allAttendance] = await Promise.all([
+          fetchAllPages((pageParams) =>
+            applicationService.getAdminDriveApplicants(Number(driveId), pageParams)
+          ),
+          fetchAllPages((pageParams) =>
+            attendanceService.listDriveAttendance(Number(driveId), pageParams)
+          ),
         ]);
         if (!active) return;
         const markedMap = new Map();
-        for (const rec of attRes?.content || []) {
+        for (const rec of allAttendance) {
           markedMap.set(rec.applicationId, rec);
         }
-        const built = (appsRes?.content || []).map((app) => {
+        const built = allApps.map((app) => {
           const existing = markedMap.get(app.id);
           return {
             applicationId: app.id,
@@ -356,6 +365,10 @@ export function BulkAttendanceModal({
     const payload = buildBulkAttendancePayload(driveId, rows);
     if (payload.attendanceRecords.length === 0) {
       setLocalError('Select at least one unmarked applicant to submit bulk attendance.');
+      return;
+    }
+    if (payload.attendanceRecords.length > 500) {
+      setLocalError('Select at most 500 applicants per bulk attendance submission.');
       return;
     }
     await onSubmit?.(payload);

@@ -13,6 +13,7 @@ import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.company.entity.Company;
 import com.placement.company.repository.CompanyRepository;
 import com.placement.config.ApplicationProperties;
@@ -36,6 +37,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Set;
 
 /**
  * Business logic for student placement drive applications, eligibility checks, resume association,
@@ -44,6 +46,16 @@ import java.time.LocalDateTime;
 @Service
 @RequiredArgsConstructor
 public class ApplicationService {
+
+    private static final Set<String> ALLOWED_SORT_PROPERTIES = Set.of(
+            "id",
+            "status",
+            "appliedAt",
+            "updatedAt",
+            "withdrawnAt"
+    );
+
+    private static final String ALLOWED_SORT_LIST = "id, status, appliedAt, updatedAt, withdrawnAt";
 
     private final ApplicationRepository applicationRepository;
     private final StudentRepository studentRepository;
@@ -109,6 +121,7 @@ public class ApplicationService {
             Long driveId,
             Pageable pageable
     ) {
+        validateSort(pageable);
         Student student = requireStudentByUserId(userId);
         Specification<Application> spec = ApplicationSpecifications.filterForStudent(student.getId(), status, driveId);
         Page<ApplicationSummaryResponse> page = applicationRepository.findAll(spec, pageable)
@@ -156,6 +169,7 @@ public class ApplicationService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable);
         validateDateRange(appliedFrom, appliedTo);
         Specification<Application> spec = ApplicationSpecifications.filterForAdmin(
                 driveId, studentId, companyId, status, branch, graduationYear, appliedFrom, appliedTo, search
@@ -191,6 +205,7 @@ public class ApplicationService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable);
         validateDateRange(appliedFrom, appliedTo);
         requireDriveById(driveId);
         Specification<Application> spec = ApplicationSpecifications.filterForAdmin(
@@ -213,6 +228,7 @@ public class ApplicationService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable);
         validateDateRange(appliedFrom, appliedTo);
         Company company = requireCompanyByUserId(userId);
         if (driveId != null) {
@@ -238,6 +254,7 @@ public class ApplicationService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable);
         validateDateRange(appliedFrom, appliedTo);
         Company company = requireCompanyByUserId(userId);
         verifyDriveOwnership(company.getId(), driveId);
@@ -364,5 +381,9 @@ public class ApplicationService {
                     "You are not authorized to access placement drives belonging to another company"
             );
         }
+    }
+
+    private void validateSort(Pageable pageable) {
+        SortValidationUtil.validateSort(pageable, ALLOWED_SORT_PROPERTIES, ALLOWED_SORT_LIST);
     }
 }

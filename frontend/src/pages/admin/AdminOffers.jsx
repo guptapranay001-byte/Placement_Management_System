@@ -22,6 +22,7 @@ import { applicationService } from '../../services/applicationService';
 import { placementService } from '../../services/placementService';
 import { companyService } from '../../services/companyService';
 import { parseApiError, parseBlobApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import {
   EMPLOYMENT_TYPE_OPTIONS,
   formatDate,
@@ -109,13 +110,15 @@ export default function AdminOffers() {
 
   const loadReferenceOptions = useCallback(async () => {
     const [coRes, drRes, appRes] = await Promise.allSettled([
-      companyService.listCompanies({ page: 0, size: 200 }),
-      placementService.getDrives({ page: 0, size: 200 }),
-      applicationService.getAdminApplications({ status: 'SELECTED', page: 0, size: 200 }),
+      fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
+      fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
+      fetchAllPages((pageParams) =>
+        applicationService.getAdminApplications({ ...pageParams, status: 'SELECTED' })
+      ),
     ]);
-    setCompanyOptions(coRes.status === 'fulfilled' ? coRes.value?.content || [] : []);
-    setDriveOptions(drRes.status === 'fulfilled' ? drRes.value?.content || [] : []);
-    const allApps = appRes.status === 'fulfilled' ? appRes.value?.content || [] : [];
+    setCompanyOptions(coRes.status === 'fulfilled' ? coRes.value || [] : []);
+    setDriveOptions(drRes.status === 'fulfilled' ? drRes.value || [] : []);
+    const allApps = appRes.status === 'fulfilled' ? appRes.value || [] : [];
     setSelectedApplications(
       allApps.filter((app) => canCreateOfferForApplicationStatus(app.status))
     );

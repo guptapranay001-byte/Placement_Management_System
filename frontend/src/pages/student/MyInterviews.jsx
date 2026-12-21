@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { interviewService } from '../../services/interviewService';
 import { parseApiError } from '../../utils/apiError';
+import { getSafeExternalUrl } from '../../utils/urlUtils';
 import { formatDateTime, formatEnumLabel } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import {
@@ -336,22 +337,28 @@ export default function MyInterviews() {
                       {formatDateTime(item.scheduledAt)} ({item.durationMinutes} min)
                     </span>
                     {item.interviewMode === 'ONLINE' ? (
-                      item.meetingLink ? (
-                        <a
-                          href={item.meetingLink}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
-                        >
-                          <Video className="h-3.5 w-3.5" />
-                          Join Online Meeting
-                        </a>
-                      ) : (
-                        <span className="inline-flex items-center gap-1">
-                          <Video className="h-3.5 w-3.5 text-slate-400" />
-                          Online Mode
-                        </span>
-                      )
+                      (() => {
+                        const safeMeetingUrl = getSafeExternalUrl(item.meetingLink);
+                        if (!safeMeetingUrl) {
+                          return (
+                            <span className="inline-flex items-center gap-1">
+                              <Video className="h-3.5 w-3.5 text-slate-400" />
+                              Online Mode
+                            </span>
+                          );
+                        }
+                        return (
+                          <a
+                            href={safeMeetingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
+                          >
+                            <Video className="h-3.5 w-3.5" />
+                            Join Online Meeting
+                          </a>
+                        );
+                      })()
                     ) : (
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="h-3.5 w-3.5 text-slate-400" />
@@ -488,18 +495,24 @@ export default function MyInterviews() {
                       </dt>
                       <dd className="mt-0.5 font-semibold text-slate-900">
                         {detailData.interviewMode === 'ONLINE' ? (
-                          detailData.meetingLink ? (
-                            <a
-                              href={detailData.meetingLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="break-all text-blue-700 hover:underline"
-                            >
-                              {detailData.meetingLink}
-                            </a>
-                          ) : (
-                            'Link will be updated before interview'
-                          )
+                          (() => {
+                            const safeMeetingUrl = getSafeExternalUrl(detailData.meetingLink);
+                            if (!safeMeetingUrl) {
+                              return detailData.meetingLink
+                                ? 'Invalid meeting link'
+                                : 'Link will be updated before interview';
+                            }
+                            return (
+                              <a
+                                href={safeMeetingUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="break-all text-blue-700 hover:underline"
+                              >
+                                {safeMeetingUrl}
+                              </a>
+                            );
+                          })()
                         ) : (
                           detailData.interviewLocation || 'Venue to be confirmed'
                         )}

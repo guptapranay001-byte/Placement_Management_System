@@ -14,6 +14,7 @@ import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { formatDateTime } from '../placement/driveFormatters';
 import { formatCompanySize } from '../company/companyFormUtils';
+import { getSafeExternalUrl } from '../../utils/urlUtils';
 import {
   VERIFICATION_STATUS_OPTIONS,
   validateVerificationForm,
@@ -193,19 +194,23 @@ export function CompanyDetailsModal({
                     <div>
                       <dt className="text-xs text-slate-500">Website</dt>
                       <dd className="mt-0.5 font-medium text-slate-900">
-                        {company.website ? (
-                          <a
-                            href={company.website}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 break-all text-blue-700 hover:underline"
-                          >
-                            <Globe className="h-3.5 w-3.5 shrink-0" />
-                            {company.website}
-                          </a>
-                        ) : (
-                          'N/A'
-                        )}
+                        {(() => {
+                          const safeWebsiteUrl = getSafeExternalUrl(company.website);
+                          if (!safeWebsiteUrl) {
+                            return company.website ? 'Invalid website URL' : 'N/A';
+                          }
+                          return (
+                            <a
+                              href={safeWebsiteUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 break-all text-blue-700 hover:underline"
+                            >
+                              <Globe className="h-3.5 w-3.5 shrink-0" />
+                              {safeWebsiteUrl}
+                            </a>
+                          );
+                        })()}
                       </dd>
                     </div>
                     <InfoField

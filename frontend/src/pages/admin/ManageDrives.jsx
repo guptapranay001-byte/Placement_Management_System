@@ -21,6 +21,7 @@ import { placementService } from '../../services/placementService';
 import { companyService } from '../../services/companyService';
 import { useAuth } from '../../hooks/useAuth';
 import { parseApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { canManageDrivesRole } from '../../utils/roleRoutes';
 import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import {
@@ -107,8 +108,7 @@ export default function ManageDrives() {
       return;
     }
     try {
-      const response = await companyService.listCompanies({ page: 0, size: 200 });
-      const list = response?.content || [];
+      const list = await fetchAllPages((pageParams) => companyService.listCompanies(pageParams));
       setAllCompanies(list);
       setVerifiedCompanies(list.filter((c) => c.verificationStatus === 'VERIFIED'));
     } catch {

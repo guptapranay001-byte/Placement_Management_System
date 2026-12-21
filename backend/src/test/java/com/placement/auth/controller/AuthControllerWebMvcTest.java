@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.placement.auth.dto.*;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.auth.service.AuthRateLimiterService;
 import com.placement.auth.service.AuthService;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.TokenRefreshException;
@@ -50,6 +51,9 @@ class AuthControllerWebMvcTest {
 
     @MockitoBean
     private AuthService authService;
+
+    @MockitoBean
+    private AuthRateLimiterService authRateLimiterService;
 
     @MockitoBean
     private JwtService jwtService;

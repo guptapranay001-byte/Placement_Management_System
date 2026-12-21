@@ -22,6 +22,7 @@ import { applicationService } from '../../services/applicationService';
 import { placementService } from '../../services/placementService';
 import { companyService } from '../../services/companyService';
 import { parseApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { formatDateTime, formatEnumLabel } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -105,13 +106,13 @@ export default function AdminInterviews() {
 
   const loadReferenceOptions = useCallback(async () => {
     const [coRes, drRes, appRes] = await Promise.allSettled([
-      companyService.listCompanies({ page: 0, size: 200 }),
-      placementService.getDrives({ page: 0, size: 200 }),
-      applicationService.getAdminApplications({ page: 0, size: 200 }),
+      fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
+      fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
+      fetchAllPages((pageParams) => applicationService.getAdminApplications(pageParams)),
     ]);
-    setCompanyOptions(coRes.status === 'fulfilled' ? coRes.value?.content || [] : []);
-    setDriveOptions(drRes.status === 'fulfilled' ? drRes.value?.content || [] : []);
-    const allApps = appRes.status === 'fulfilled' ? appRes.value?.content || [] : [];
+    setCompanyOptions(coRes.status === 'fulfilled' ? coRes.value || [] : []);
+    setDriveOptions(drRes.status === 'fulfilled' ? drRes.value || [] : []);
+    const allApps = appRes.status === 'fulfilled' ? appRes.value || [] : [];
     setEligibleApplications(
       allApps.filter((app) => canScheduleInterviewForApplicationStatus(app.status))
     );

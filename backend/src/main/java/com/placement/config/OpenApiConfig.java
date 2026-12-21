@@ -6,13 +6,15 @@ import io.swagger.v3.oas.models.info.Contact;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Configures Swagger/OpenAPI metadata and Bearer JWT authentication support.
+ * Configures Swagger/OpenAPI metadata and Bearer JWT authentication support when OpenAPI docs are enabled.
  */
 @Configuration
+@ConditionalOnProperty(name = "springdoc.api-docs.enabled", havingValue = "true")
 public class OpenApiConfig {
 
     private static final String BEARER_SCHEME_NAME = "bearerAuth";

@@ -18,6 +18,7 @@ import { dashboardService } from '../../services/dashboardService';
 import { placementService } from '../../services/placementService';
 import { applicationService } from '../../services/applicationService';
 import { parseApiError } from '../../utils/apiError';
+import { getSafeExternalUrl } from '../../utils/urlUtils';
 import { DriveCard } from '../../features/placement/DriveCard';
 import {
   STATUS_BADGE_MAP,
@@ -326,19 +327,23 @@ export default function Dashboard() {
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-600">
                     <span>{formatDateTime(item.scheduledAt)} ({item.durationMinutes} min)</span>
                     {item.interviewMode === 'ONLINE' ? (
-                      item.meetingLink ? (
-                        <a
-                          href={item.meetingLink}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
-                        >
-                          <Video className="h-3.5 w-3.5" />
-                          Join link
-                        </a>
-                      ) : (
-                        <span>Online</span>
-                      )
+                      (() => {
+                        const safeMeetingUrl = getSafeExternalUrl(item.meetingLink);
+                        if (!safeMeetingUrl) {
+                          return <span>Online</span>;
+                        }
+                        return (
+                          <a
+                            href={safeMeetingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                          >
+                            <Video className="h-3.5 w-3.5" />
+                            Join link
+                          </a>
+                        );
+                      })()
                     ) : (
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="h-3.5 w-3.5" />

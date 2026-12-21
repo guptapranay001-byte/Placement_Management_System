@@ -18,6 +18,7 @@ public class BulkAttendanceRequest {
     private Long driveId;
 
     @NotEmpty(message = "Attendance records must not be empty")
+    @Size(max = 500, message = "Attendance records must not exceed 500 entries per request")
     @Valid
     private List<BulkAttendanceItem> attendanceRecords;
 

@@ -9,6 +9,7 @@ import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
 import com.placement.common.util.EmailNormalizer;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.company.entity.Company;
 import com.placement.company.repository.CompanyRepository;
 import com.placement.config.InterviewProperties;
@@ -54,6 +55,22 @@ public class InterviewService {
             ApplicationStatus.SHORTLISTED
     );
 
+    private static final Set<String> ALLOWED_SORT_PROPERTIES = Set.of(
+            "id",
+            "roundName",
+            "roundNumber",
+            "interviewType",
+            "interviewMode",
+            "scheduledAt",
+            "durationMinutes",
+            "status",
+            "createdAt",
+            "updatedAt"
+    );
+
+    private static final String ALLOWED_SORT_LIST =
+            "id, roundName, roundNumber, interviewType, interviewMode, scheduledAt, durationMinutes, status, createdAt, updatedAt";
+
     private static final List<InterviewStatus> ROUND_BLOCKING_STATUSES = List.of(
             InterviewStatus.SCHEDULED,
             InterviewStatus.RESCHEDULED,
@@ -96,6 +113,7 @@ public class InterviewService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable);
         validateDateRange(scheduledFrom, scheduledTo);
         Specification<Interview> spec = InterviewSpecifications.filterForAdmin(
                 applicationId, studentId, driveId, companyId, status, interviewType, interviewMode,
@@ -164,6 +182,7 @@ public class InterviewService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable);
         validateDateRange(scheduledFrom, scheduledTo);
         Company company = requireCompanyByUserId(companyUserId);
         if (driveId != null) {
@@ -237,6 +256,7 @@ public class InterviewService {
             InterviewMode interviewMode,
             Pageable pageable
     ) {
+        validateSort(pageable);
         Student student = requireStudentByUserId(studentUserId);
         Specification<Interview> spec = InterviewSpecifications.filterForStudent(
                 student.getId(), status, interviewType, interviewMode
@@ -533,6 +553,10 @@ public class InterviewService {
                     "You are not authorized to access placement drives belonging to another company"
             );
         }
+    }
+
+    private void validateSort(Pageable pageable) {
+        SortValidationUtil.validateSort(pageable, ALLOWED_SORT_PROPERTIES, ALLOWED_SORT_LIST);
     }
 
     private record ValidatedSchedule(String interviewerEmail, String meetingLink, String interviewLocation) {

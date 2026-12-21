@@ -20,6 +20,7 @@ import { placementService } from '../../services/placementService';
 import { companyService } from '../../services/companyService';
 import { resumeService } from '../../services/resumeService';
 import { parseApiError, parseBlobApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { formatDateTime } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { APPLICATION_STATUS_OPTIONS } from '../../features/application/applicationUtils';
@@ -77,15 +78,11 @@ export default function AdminApplications() {
 
   const loadDropdownOptions = useCallback(async () => {
     const [drivesRes, companiesRes] = await Promise.allSettled([
-      placementService.getDrives({ page: 0, size: 200 }),
-      companyService.listCompanies({ page: 0, size: 200 }),
+      fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
+      fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
     ]);
-    setDriveOptions(
-      drivesRes.status === 'fulfilled' ? drivesRes.value?.content || [] : []
-    );
-    setCompanyOptions(
-      companiesRes.status === 'fulfilled' ? companiesRes.value?.content || [] : []
-    );
+    setDriveOptions(drivesRes.status === 'fulfilled' ? drivesRes.value || [] : []);
+    setCompanyOptions(companiesRes.status === 'fulfilled' ? companiesRes.value || [] : []);
   }, []);
 
   const loadApplications = useCallback(async () => {

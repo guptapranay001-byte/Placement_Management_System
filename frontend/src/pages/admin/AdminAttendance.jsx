@@ -16,6 +16,7 @@ import {
 import { attendanceService } from '../../services/attendanceService';
 import { placementService } from '../../services/placementService';
 import { parseApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { formatDateTime } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -72,8 +73,8 @@ export default function AdminAttendance() {
 
   const loadDrives = useCallback(async () => {
     try {
-      const response = await placementService.getDrives({ page: 0, size: 200 });
-      setDrives(response?.content || []);
+      const list = await fetchAllPages((pageParams) => placementService.getDrives(pageParams));
+      setDrives(list);
     } catch {
       setDrives([]);
     }

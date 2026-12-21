@@ -14,6 +14,7 @@ import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.repository.PlacementDriveRepository;
 import com.placement.student.entity.Student;
@@ -45,6 +46,15 @@ import java.util.stream.Collectors;
 public class AttendanceService {
 
     private static final BigDecimal ZERO_PERCENTAGE = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+
+    private static final Set<String> ALLOWED_SORT_PROPERTIES = Set.of(
+            "id",
+            "attendanceStatus",
+            "createdAt",
+            "updatedAt"
+    );
+
+    private static final String ALLOWED_SORT_LIST = "id, attendanceStatus, createdAt, updatedAt";
 
     private final AttendanceRepository attendanceRepository;
     private final ApplicationRepository applicationRepository;
@@ -181,6 +191,7 @@ public class AttendanceService {
             LocalDateTime dateTo,
             Pageable pageable
     ) {
+        validateSort(pageable);
         if (dateFrom != null && dateTo != null && dateFrom.isAfter(dateTo)) {
             throw new BadRequestException("dateFrom cannot be after dateTo");
         }
@@ -229,6 +240,7 @@ public class AttendanceService {
             AttendanceStatus status,
             Pageable pageable
     ) {
+        validateSort(pageable);
         if (!driveRepository.existsById(driveId)) {
             throw new ResourceNotFoundException("Placement drive not found with id: " + driveId);
         }
@@ -274,6 +286,7 @@ public class AttendanceService {
             AttendanceStatus status,
             Pageable pageable
     ) {
+        validateSort(pageable);
         Student student = requireStudentByUserId(userId);
         Page<StudentAttendanceResponse> page = attendanceRepository
                 .findAll(AttendanceSpecifications.forStudent(student.getId(), driveId, status), pageable)
@@ -333,5 +346,9 @@ public class AttendanceService {
 
     private LocalDateTime now() {
         return LocalDateTime.now(clock);
+    }
+
+    private void validateSort(Pageable pageable) {
+        SortValidationUtil.validateSort(pageable, ALLOWED_SORT_PROPERTIES, ALLOWED_SORT_LIST);
     }
 }

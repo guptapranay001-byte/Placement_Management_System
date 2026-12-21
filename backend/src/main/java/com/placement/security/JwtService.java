@@ -77,7 +77,8 @@ public class JwtService {
         boolean roleAndIdentityMatch = !(userDetails instanceof UserPrincipal principal)
                 || (roleClaim != null
                 && roleClaim.equals(principal.getRole().name())
-                && (!(userIdClaim instanceof Number num) || num.longValue() == principal.getId()));
+                && userIdClaim instanceof Number num
+                && num.longValue() == principal.getId());
 
         boolean verifiedIfStudent = !otpProperties.isVerificationRequired()
                 || !(userDetails instanceof UserPrincipal principal)

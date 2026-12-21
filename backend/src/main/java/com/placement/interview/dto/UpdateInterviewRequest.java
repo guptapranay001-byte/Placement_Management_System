@@ -38,6 +38,10 @@ public class UpdateInterviewRequest {
     private Integer durationMinutes;
 
     @Size(max = 500, message = "Meeting link must not exceed 500 characters")
+    @Pattern(
+            regexp = "^$|^https?://[^\\s]+$",
+            message = "Meeting link must start with http:// or https://"
+    )
     private String meetingLink;
 
     @Size(max = 300, message = "Interview location must not exceed 300 characters")

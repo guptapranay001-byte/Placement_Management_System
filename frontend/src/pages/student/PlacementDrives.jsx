@@ -13,6 +13,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { placementService } from '../../services/placementService';
 import { applicationService } from '../../services/applicationService';
 import { parseApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import { DriveCard } from '../../features/placement/DriveCard';
 import {
@@ -61,7 +62,7 @@ export default function PlacementDrives() {
 
     const [drivesRes, appsRes] = await Promise.allSettled([
       placementService.getOpenDrives(params),
-      applicationService.getMyApplications({ page: 0, size: 100 }),
+      fetchAllPages((pageParams) => applicationService.getMyApplications(pageParams)),
     ]);
 
     if (drivesRes.status === 'fulfilled') {
@@ -83,7 +84,7 @@ export default function PlacementDrives() {
 
     if (appsRes.status === 'fulfilled') {
       const map = {};
-      for (const app of appsRes.value?.content || []) {
+      for (const app of appsRes.value || []) {
         map[app.driveId] = app.status;
       }
       setAppliedDriveMap(map);

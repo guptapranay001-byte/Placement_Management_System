@@ -29,8 +29,10 @@ public class CreateAnnouncementRequest {
 
     private NotificationType notificationType;
 
+    @Size(max = 500, message = "Recipient roles must not exceed 500 entries")
     private Set<UserRole> recipientRoles;
 
+    @Size(max = 500, message = "Recipient user IDs must not exceed 500 entries")
     private Set<Long> recipientUserIds;
 
     @Size(max = 500, message = "Action URL must not exceed 500 characters")

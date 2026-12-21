@@ -7,6 +7,7 @@ import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.notification.dto.*;
 import com.placement.notification.entity.Notification;
 import com.placement.notification.entity.NotificationAnnouncement;
@@ -47,6 +48,30 @@ public class NotificationService {
             NotificationType.SYSTEM_NOTIFICATION
     );
 
+    private static final Set<String> ALLOWED_NOTIFICATION_SORT_PROPERTIES = Set.of(
+            "id",
+            "title",
+            "notificationType",
+            "read",
+            "readAt",
+            "createdAt",
+            "updatedAt"
+    );
+
+    private static final String ALLOWED_NOTIFICATION_SORT_LIST =
+            "id, title, notificationType, read, readAt, createdAt, updatedAt";
+
+    private static final Set<String> ALLOWED_ANNOUNCEMENT_SORT_PROPERTIES = Set.of(
+            "id",
+            "title",
+            "notificationType",
+            "recipientCount",
+            "createdAt"
+    );
+
+    private static final String ALLOWED_ANNOUNCEMENT_SORT_LIST =
+            "id, title, notificationType, recipientCount, createdAt";
+
     private final NotificationRepository notificationRepository;
     private final NotificationAnnouncementRepository announcementRepository;
     private final UserAccountLookupService userAccountLookupService;
@@ -66,6 +91,7 @@ public class NotificationService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable, ALLOWED_NOTIFICATION_SORT_PROPERTIES, ALLOWED_NOTIFICATION_SORT_LIST);
         validateDateRange(dateFrom, dateTo);
         Specification<Notification> spec = NotificationSpecifications.filterForUser(
                 userId, notificationType, isRead, dateFrom, dateTo, search
@@ -210,6 +236,7 @@ public class NotificationService {
             String search,
             Pageable pageable
     ) {
+        validateSort(pageable, ALLOWED_NOTIFICATION_SORT_PROPERTIES, ALLOWED_NOTIFICATION_SORT_LIST);
         validateDateRange(dateFrom, dateTo);
         Specification<Notification> spec = NotificationSpecifications.filterForAdmin(
                 recipientUserId, recipientRole, notificationType, isRead, dateFrom, dateTo, search
@@ -221,6 +248,7 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public PagedResponse<AnnouncementResponse> listAnnouncementsForAdmin(Pageable pageable) {
+        validateSort(pageable, ALLOWED_ANNOUNCEMENT_SORT_PROPERTIES, ALLOWED_ANNOUNCEMENT_SORT_LIST);
         Page<AnnouncementResponse> page = announcementRepository.findAll(pageable)
                 .map(notificationMapper::toAnnouncementResponse);
         return PagedResponse.from(page);
@@ -347,5 +375,9 @@ public class NotificationService {
 
     private LocalDateTime now() {
         return LocalDateTime.now(clock);
+    }
+
+    private void validateSort(Pageable pageable, Set<String> allowedProperties, String allowedList) {
+        SortValidationUtil.validateSort(pageable, allowedProperties, allowedList);
     }
 }

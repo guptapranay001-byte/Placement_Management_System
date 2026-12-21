@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Megaphone, Users, Clock, ExternalLink, X } from 'lucide-react';
 import { formatDateTime } from '../placement/driveFormatters';
+import { getSafeExternalUrl, isSafeInternalPath } from '../../utils/urlUtils';
 import { NotificationTypePill } from '../notification/NotificationTypeBadge';
 
 export function AnnouncementDetailModal({ open, announcement, onClose }) {
@@ -16,10 +17,10 @@ export function AnnouncementDetailModal({ open, announcement, onClose }) {
 
   if (!open || !announcement) return null;
 
-  const isExternalAction =
-    announcement.actionUrl &&
-    (announcement.actionUrl.startsWith('http://') ||
-      announcement.actionUrl.startsWith('https://'));
+  const safeExternalActionUrl = getSafeExternalUrl(announcement.actionUrl);
+  const safeInternalActionPath = isSafeInternalPath(announcement.actionUrl)
+    ? announcement.actionUrl.trim()
+    : null;
 
   return (
     <div
@@ -90,26 +91,26 @@ export function AnnouncementDetailModal({ open, announcement, onClose }) {
             </div>
           </dl>
 
-          {announcement.actionUrl && (
+          {(safeExternalActionUrl || safeInternalActionPath) && (
             <div>
               <p className="mb-1 text-xs font-medium text-slate-500">Attached Action Link:</p>
-              {isExternalAction ? (
+              {safeExternalActionUrl ? (
                 <a
-                  href={announcement.actionUrl}
+                  href={safeExternalActionUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline"
                 >
-                  {announcement.actionUrl}
+                  {safeExternalActionUrl}
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               ) : (
                 <Link
-                  to={announcement.actionUrl}
+                  to={safeInternalActionPath}
                   onClick={onClose}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline"
                 >
-                  {announcement.actionUrl}
+                  {safeInternalActionPath}
                   <ExternalLink className="h-3.5 w-3.5" />
                 </Link>
               )}

@@ -13,6 +13,7 @@ import {
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { formatDateTime, formatEnumLabel } from '../placement/driveFormatters';
+import { getSafeExternalUrl } from '../../utils/urlUtils';
 import {
   canInterviewAcceptFeedback,
   getAllowedInterviewStatusTransitions,
@@ -183,19 +184,23 @@ export function InterviewDetailsModal({
                       </dt>
                       <dd className="mt-0.5 font-medium text-slate-900">
                         {interview.interviewMode === 'ONLINE' ? (
-                          interview.meetingLink ? (
-                            <a
-                              href={interview.meetingLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 break-all text-blue-700 hover:underline"
-                            >
-                              <Video className="h-3.5 w-3.5 shrink-0" />
-                              {interview.meetingLink}
-                            </a>
-                          ) : (
-                            'N/A'
-                          )
+                          (() => {
+                            const safeMeetingUrl = getSafeExternalUrl(interview.meetingLink);
+                            if (!safeMeetingUrl) {
+                              return interview.meetingLink ? 'Invalid meeting link' : 'N/A';
+                            }
+                            return (
+                              <a
+                                href={safeMeetingUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 break-all text-blue-700 hover:underline"
+                              >
+                                <Video className="h-3.5 w-3.5 shrink-0" />
+                                {safeMeetingUrl}
+                              </a>
+                            );
+                          })()
                         ) : (
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="h-3.5 w-3.5 text-slate-400" />

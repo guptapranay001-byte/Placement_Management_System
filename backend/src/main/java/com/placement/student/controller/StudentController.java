@@ -10,6 +10,10 @@ import com.placement.student.service.StudentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
@@ -19,6 +23,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -26,6 +31,7 @@ import java.math.BigDecimal;
 /**
  * REST endpoints for student self-service profile management and admin student moderation.
  */
+@Validated
 @RestController
 @RequestMapping("/api/v1/students")
 @RequiredArgsConstructor
@@ -117,9 +123,18 @@ public class StudentController {
     public ResponseEntity<ApiResponse<PagedResponse<StudentSummaryResponse>>> listStudents(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String branch,
-            @RequestParam(required = false) Integer graduationYear,
-            @RequestParam(required = false) BigDecimal minCgpa,
-            @RequestParam(required = false) Integer maxBacklogs,
+            @RequestParam(required = false)
+            @Min(value = 2000, message = "Graduation year must be at least 2000")
+            @Max(value = 2100, message = "Graduation year must not exceed 2100")
+            Integer graduationYear,
+            @RequestParam(required = false)
+            @DecimalMin(value = "0.00", message = "Minimum CGPA must be at least 0.00")
+            @DecimalMax(value = "10.00", message = "Minimum CGPA must not exceed 10.00")
+            BigDecimal minCgpa,
+            @RequestParam(required = false)
+            @Min(value = 0, message = "Maximum backlogs cannot be negative")
+            @Max(value = 50, message = "Maximum backlogs must not exceed 50")
+            Integer maxBacklogs,
             @RequestParam(required = false) VerificationStatus verificationStatus,
             @RequestParam(required = false) PlacementStatus placementStatus,
             @RequestParam(required = false) String search,

@@ -19,6 +19,7 @@ import { dashboardService } from '../../services/dashboardService';
 import { companyService } from '../../services/companyService';
 import { placementService } from '../../services/placementService';
 import { parseApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import { AnalyticsFilterBar } from '../../features/analytics/AnalyticsFilterBar';
 import {
   AnalyticsKpiCard,
@@ -105,17 +106,17 @@ export default function Reports() {
   // Populate reference dropdown lists once
   useEffect(() => {
     Promise.allSettled([
-      companyService.listCompanies({ page: 0, size: 200 }),
-      placementService.getDrives({ page: 0, size: 200 }),
+      fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
+      fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
     ]).then(([coRes, drRes]) => {
       if (coRes.status === 'fulfilled') {
-        const rows = coRes.value?.content || [];
+        const rows = coRes.value || [];
         setCompanyOptions(
           [...rows].sort((a, b) => (a.companyName || '').localeCompare(b.companyName || ''))
         );
       }
       if (drRes.status === 'fulfilled') {
-        setDriveOptions(drRes.value?.content || []);
+        setDriveOptions(drRes.value || []);
       }
     });
   }, []);
@@ -296,13 +297,10 @@ export default function Reports() {
       if (totalCompanies > allCompanyRows.length) {
         try {
           const queryParams = buildAnalyticsQueryParams(appliedFilters);
-          const fullCompanies = await analyticsService.getCompanyAnalytics({
-            ...queryParams,
-            page: 0,
-            size: Math.min(200, totalCompanies),
-            sort: companySort,
-          });
-          allCompanyRows = fullCompanies?.content || allCompanyRows;
+          allCompanyRows = await fetchAllPages(
+            (pageParams) => analyticsService.getCompanyAnalytics(pageParams),
+            { ...queryParams, sort: companySort }
+          );
         } catch {
           // Fall back cleanly to currently loaded company rows
         }

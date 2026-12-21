@@ -1,5 +1,6 @@
 import { Award, Plus, Trash2, Loader2, Save, ExternalLink } from 'lucide-react';
 import { createEmptyCertification, inputClassName } from './profileFormUtils';
+import { getSafeExternalUrl } from '../../utils/urlUtils';
 
 export function CertificationsSection({
   certifications,
@@ -101,17 +102,21 @@ export function CertificationsSection({
                     Certification #{index + 1}
                   </span>
                   <div className="flex items-center gap-2">
-                    {cert.credentialUrl && cert.credentialUrl.startsWith('http') && (
-                      <a
-                        href={cert.credentialUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        Verify link
-                      </a>
-                    )}
+                    {(() => {
+                      const safeCredentialUrl = getSafeExternalUrl(cert.credentialUrl);
+                      if (!safeCredentialUrl) return null;
+                      return (
+                        <a
+                          href={safeCredentialUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Verify link
+                        </a>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => handleRemove(index)}

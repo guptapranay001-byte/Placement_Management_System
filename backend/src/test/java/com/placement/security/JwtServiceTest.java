@@ -140,4 +140,53 @@ class JwtServiceTest {
 
         assertThat(jwtService.isTokenValid(legacyAdminJwt, UserPrincipal.from(promotedToSuperAdmin))).isFalse();
     }
+
+    @Test
+    void isTokenValid_rejectsMissingNullNonNumericAndMismatchedUserIdClaims() {
+        javax.crypto.SecretKey key = io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                io.jsonwebtoken.io.Decoders.BASE64.decode(TEST_SECRET)
+        );
+        java.util.Date now = new java.util.Date();
+        java.util.Date exp = new java.util.Date(now.getTime() + 60_000L);
+
+        String missingUserIdToken = io.jsonwebtoken.Jwts.builder()
+                .claims(java.util.Map.of("role", "STUDENT", "fullName", "Ananya Sharma"))
+                .subject("ananya@college.edu")
+                .issuedAt(now)
+                .expiration(exp)
+                .signWith(key)
+                .compact();
+
+        java.util.Map<String, Object> nullUserIdClaims = new java.util.HashMap<>();
+        nullUserIdClaims.put("userId", null);
+        nullUserIdClaims.put("role", "STUDENT");
+        String nullUserIdToken = io.jsonwebtoken.Jwts.builder()
+                .claims(nullUserIdClaims)
+                .subject("ananya@college.edu")
+                .issuedAt(now)
+                .expiration(exp)
+                .signWith(key)
+                .compact();
+
+        String nonNumericUserIdToken = io.jsonwebtoken.Jwts.builder()
+                .claims(java.util.Map.of("userId", "10", "role", "STUDENT"))
+                .subject("ananya@college.edu")
+                .issuedAt(now)
+                .expiration(exp)
+                .signWith(key)
+                .compact();
+
+        String mismatchedUserIdToken = io.jsonwebtoken.Jwts.builder()
+                .claims(java.util.Map.of("userId", 999L, "role", "STUDENT"))
+                .subject("ananya@college.edu")
+                .issuedAt(now)
+                .expiration(exp)
+                .signWith(key)
+                .compact();
+
+        assertThat(jwtService.isTokenValid(missingUserIdToken, studentPrincipal)).isFalse();
+        assertThat(jwtService.isTokenValid(nullUserIdToken, studentPrincipal)).isFalse();
+        assertThat(jwtService.isTokenValid(nonNumericUserIdToken, studentPrincipal)).isFalse();
+        assertThat(jwtService.isTokenValid(mismatchedUserIdToken, studentPrincipal)).isFalse();
+    }
 }

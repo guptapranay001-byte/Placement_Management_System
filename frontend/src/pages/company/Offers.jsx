@@ -20,6 +20,7 @@ import {
 import { offerService } from '../../services/offerService';
 import { applicationService } from '../../services/applicationService';
 import { parseApiError, parseBlobApiError } from '../../utils/apiError';
+import { fetchAllPages } from '../../utils/paginationUtils';
 import {
   EMPLOYMENT_TYPE_OPTIONS,
   formatDate,
@@ -108,11 +109,9 @@ export default function Offers() {
 
   const loadApplicantOptions = useCallback(async () => {
     try {
-      const response = await applicationService.getCompanyApplications({
-        page: 0,
-        size: 200,
-      });
-      const allApps = response?.content || [];
+      const allApps = await fetchAllPages((pageParams) =>
+        applicationService.getCompanyApplications(pageParams)
+      );
       setDriveOptions(dedupeDrivesFromApplications(allApps));
       setSelectedApplications(
         allApps.filter((app) => canCreateOfferForApplicationStatus(app.status))

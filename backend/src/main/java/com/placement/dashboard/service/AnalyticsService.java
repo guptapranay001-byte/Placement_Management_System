@@ -1,5 +1,6 @@
 package com.placement.dashboard.service;
 
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.response.PagedResponse;
 import com.placement.dashboard.dto.*;
@@ -232,7 +233,15 @@ public class AnalyticsService {
         if (raw.dateFrom() != null && raw.dateTo() != null && raw.dateFrom().isAfter(raw.dateTo())) {
             throw new BadRequestException("dateFrom cannot be after dateTo");
         }
-        String normalizedBranch = StringUtils.hasText(raw.branch()) ? raw.branch().trim() : null;
+        String normalizedBranch = null;
+        if (StringUtils.hasText(raw.branch())) {
+            DepartmentBranch parsedBranch = DepartmentBranch.fromCode(raw.branch())
+                    .orElseThrow(() -> new BadRequestException(
+                            "Invalid branch code '" + raw.branch().trim()
+                                    + "'. Supported branches: CSE, IT, CSAI, ME, CE, EE, AIDS, ECE"
+                    ));
+            normalizedBranch = parsedBranch.getCode();
+        }
         return new AnalyticsFilter(
                 raw.graduationYear(),
                 normalizedBranch,

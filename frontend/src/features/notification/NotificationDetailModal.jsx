@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDateTime } from '../placement/driveFormatters';
+import { getSafeExternalUrl, isSafeInternalPath } from '../../utils/urlUtils';
 import {
   NotificationTypeIcon,
   NotificationTypePill,
@@ -38,10 +39,10 @@ export function NotificationDetailModal({
 
   if (!open) return null;
 
-  const isExternalAction =
-    notification?.actionUrl &&
-    (notification.actionUrl.startsWith('http://') ||
-      notification.actionUrl.startsWith('https://'));
+  const safeExternalActionUrl = getSafeExternalUrl(notification?.actionUrl);
+  const safeInternalActionPath = isSafeInternalPath(notification?.actionUrl)
+    ? notification.actionUrl.trim()
+    : null;
 
   return (
     <div
@@ -147,13 +148,13 @@ export function NotificationDetailModal({
                 )}
               </dl>
 
-              {notification.actionUrl && (
+              {(safeExternalActionUrl || safeInternalActionPath) && (
                 <div>
-                  {isExternalAction ? (
+                  {safeExternalActionUrl ? (
                     <a
-                      href={notification.actionUrl}
+                      href={safeExternalActionUrl}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
                     >
                       Open Related Link
@@ -161,7 +162,7 @@ export function NotificationDetailModal({
                     </a>
                   ) : (
                     <Link
-                      to={notification.actionUrl}
+                      to={safeInternalActionPath}
                       onClick={onClose}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
                     >

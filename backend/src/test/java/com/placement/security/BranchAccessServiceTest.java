@@ -82,9 +82,11 @@ class BranchAccessServiceTest {
                 .isInstanceOf(ForbiddenOperationException.class);
 
         branchAccessService.assertCanAccessDriveBranches(superScope, List.of("ME"));
-        branchAccessService.assertCanAccessDriveBranches(itScope, List.of());
+        branchAccessService.assertCanAccessDriveBranches(superScope, List.of());
         branchAccessService.assertCanAccessDriveBranches(itScope, List.of("CSE", "it"));
 
+        assertThatThrownBy(() -> branchAccessService.assertCanAccessDriveBranches(itScope, List.of()))
+                .isInstanceOf(ForbiddenOperationException.class);
         assertThatThrownBy(() -> branchAccessService.assertCanAccessDriveBranches(itScope, List.of("CSE", "AIDS")))
                 .isInstanceOf(ForbiddenOperationException.class);
     }
