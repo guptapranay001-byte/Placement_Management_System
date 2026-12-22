@@ -33,6 +33,8 @@ Credentials are supplied via environment variables (or a gitignored `.env` file)
 | [`migrations/phase7c_pt021_indexes_rollback.sql`](./migrations/phase7c_pt021_indexes_rollback.sql) | Additive index rollback | N/A | Safe if rollback needed | Drops only the 2 indexes added by `phase7c_pt021_indexes.sql` if present. |
 | [`migrations/phase7d_pt016_application_cancelled_status.sql`](./migrations/phase7d_pt016_application_cancelled_status.sql) | **Forward-only, idempotent ENUM extension** | Redundant (safe no-op) | **Required before deploying PT-016 backend** | Recognizes both Hibernate alphabetical ordering and `schema.sql` workflow ordering; appends `'CANCELLED'` preserving exact order, nullability, and default clause without modifying rows. |
 | [`migrations/phase7d_pt016_application_cancelled_status_rollback.sql`](./migrations/phase7d_pt016_application_cancelled_status_rollback.sql) | **Guarded rollback (not reversible after use)** | N/A | Safe **only while zero `CANCELLED` rows exist** | Aborts with `SIGNAL SQLSTATE '45000'` if any row has `status = 'CANCELLED'`. Once used, retain `'CANCELLED'` or restore backup. |
+| [`migrations/phase7e_google_oauth.sql`](./migrations/phase7e_google_oauth.sql) | **Forward-only, idempotent Google OAuth schema** | Redundant (safe no-op) | **Required before deploying Phase 7E backend** | Adds nullable unique `users.google_subject_id` (`uk_users_google_subject`) and creates `oauth_handoff_codes` without modifying existing rows. |
+| [`migrations/phase7e_google_oauth_rollback.sql`](./migrations/phase7e_google_oauth_rollback.sql) | **Guarded rollback (not reversible after OAuth linking)** | N/A | Safe **only while zero `google_subject_id` values are linked** | Aborts with `SIGNAL SQLSTATE '45000'` if any `users.google_subject_id IS NOT NULL`; otherwise drops `oauth_handoff_codes`, `uk_users_google_subject`, and `google_subject_id`. |
 
 ## Fresh-Database Bootstrap Sequence
 1. Ensure MySQL `8.x` is running and create the database (or let `schema.sql` create it):
@@ -58,7 +60,7 @@ Credentials are supplied via environment variables (or a gitignored `.env` file)
    mysqldump -h 127.0.0.1 -P 3306 -u root -p --single-transaction --routines --triggers placement_management > placement_management_pre_migration_backup.sql
    ```
 3. **Verify script classification** in the table above. Never blindly rerun historical Phase 1–3 reconciliation scripts against an existing database.
-4. **Apply only required reusable/versioned scripts** manually (for example `phase7b_pt014_indexes.sql`, `phase7c_pt021_indexes.sql`, and — **before** deploying the updated `PT-016` backend — `phase7d_pt016_application_cancelled_status.sql`).
+4. **Apply only required reusable/versioned scripts** manually (for example `phase7b_pt014_indexes.sql`, `phase7c_pt021_indexes.sql`, `phase7d_pt016_application_cancelled_status.sql` before `PT-016`, and `phase7e_google_oauth.sql` before deploying the Phase 7E backend).
 5. **Run read-only verification**:
    - Inspect the script's post-migration `INFORMATION_SCHEMA.STATISTICS` (or table/column) output.
    - Verify table/index expectations and confirm no unexpected row changes occurred.

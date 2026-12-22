@@ -4,7 +4,7 @@
 - Base API prefix: `http://localhost:8080/api/v1`
 - OpenAPI JSON: `http://localhost:8080/v3/api-docs` (enabled in `dev` profile / disabled by default)
 - Swagger UI: `http://localhost:8080/swagger-ui.html` (enabled in `dev` profile via `--spring.profiles.active=dev` or `SPRINGDOC_API_DOCS_ENABLED=true` and `SPRINGDOC_SWAGGER_UI_ENABLED=true`)
-- Security scheme: `bearerAuth` (`HTTP Bearer` JWT). Public readiness (`GET /api/v1/health`) and public auth routes (`/register`, `/verify-email`, `/resend-otp`, `/login`, `/refresh`, `/logout`) declare empty operation security (`"security": []`); all protected routes require `bearerAuth`.
+- Security scheme: `bearerAuth` (`HTTP Bearer` JWT). Public readiness (`GET /api/v1/health`) and public auth routes (`/register`, `/verify-email`, `/resend-otp`, `/login`, `/refresh`, `/logout`, `/oauth2/google/authorize`, `/oauth2/google/callback`, `/oauth2/exchange`) declare empty operation security (`"security": []`); all protected routes require `bearerAuth`.
 - Paginated endpoints expand `page`, `size`, and `sort` query parameters (`@ParameterObject`), and PDF download endpoints declare `application/pdf` (`format: binary`) responses.
 
 ## Standard Response Envelopes
@@ -46,6 +46,9 @@ Error responses use `ApiErrorResponse`:
 | `POST` | `/api/v1/auth/logout` | Public | Revoke a single refresh token |
 | `POST` | `/api/v1/auth/logout-all` | Authenticated | Revoke all active refresh tokens for current user |
 | `GET` | `/api/v1/auth/me` | Authenticated | Fetch current user summary including persisted `institution` and `branch` |
+| `GET` | `/api/v1/auth/oauth2/google/authorize` | Public | Initiate Google OAuth 2.0 Authorization Code + PKCE (`S256`) login (`portal=STUDENT` default; `302` redirect or `403` when disabled) |
+| `GET` | `/api/v1/auth/oauth2/google/callback` | Public | Validate `state`/PKCE/JWKS ID token, enforce institutional & account-linking rules, and redirect to frontend `#code=` or `#error=` fragment |
+| `POST` | `/api/v1/auth/oauth2/exchange` | Public | Atomically consume single-use hashed handoff code (`{ "code": "..." }`) and return PlaceTrack `AuthResponse` (JWT + rotating refresh token) |
 
 ---
 

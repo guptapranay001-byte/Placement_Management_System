@@ -40,6 +40,10 @@ Key variables (see `.env.example` for all supported keys):
 | `DRIVE_CLOSURE_CHECK_INTERVAL_MS` | Drive closure scheduler delay (ms) | `60000` |
 | `APPLICATION_REQUIRE_ACTIVE_RESUME` | Require active resume to apply | `false` |
 | `OFFER_EXPIRY_SCHEDULER_ENABLED` | Auto-expire past-due offers | `true` |
+| `GOOGLE_OAUTH_ENABLED` | Enable optional Google OAuth 2.0 student sign-in (`false` by default) | `false` |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth 2.0 client credentials (backend-only; never expose in frontend) | Empty unless enabled |
+| `GOOGLE_REDIRECT_URI` | Backend OAuth callback URI registered in Google Cloud Console | `http://localhost:8080/api/v1/auth/oauth2/google/callback` |
+| `GOOGLE_OAUTH_FRONTEND_CALLBACK_URL` | Frontend callback route receiving the `#code=` handoff fragment | `http://localhost:5173/auth/oauth2/callback` |
 
 ### First `SUPER_ADMIN` Bootstrap (Optional, One-Time)
 Public admin registration does not exist. For initial setup only, set in `backend/.env`:
@@ -59,6 +63,28 @@ Start the backend once to seed the initial `SUPER_ADMIN`, then reset `ADMIN_BOOT
   ```
 - **Enforced SMTP STARTTLS**: The `prod` profile sets `mail.smtp.starttls.enable=true` and `mail.smtp.starttls.required=true` so JavaMail refuses to fall back to unencrypted SMTP connections. Use an SMTP server supporting STARTTLS (typically port `587`).
 - **Strict API CSP**: When Swagger UI is disabled (default and `prod`), `Content-Security-Policy` omits `'unsafe-inline'` from `script-src` and `style-src`.
+
+### Optional Google OAuth 2.0 Setup (Phase 7E, Disabled by Default)
+1. **Database Migration**: Before enabling or deploying Phase 7E against an existing database, apply [`database/migrations/phase7e_google_oauth.sql`](../database/migrations/phase7e_google_oauth.sql) (see [`database/README.md`](../database/README.md)).
+2. **Google Cloud Console Configuration**:
+   - **OAuth Consent Screen**: Configure as **External** (or **Internal** if using a Google Workspace domain for `jecrc.ac.in`), with scopes `openid`, `email`, and `profile`.
+   - **Authorized JavaScript Origins**:
+     - Local: `http://localhost:5173`
+     - Production: `https://<your-frontend-domain>`
+   - **Authorized Redirect URIs** (backend callback only):
+     - Local: `http://localhost:8080/api/v1/auth/oauth2/google/callback`
+     - Production: `https://<your-api-domain>/api/v1/auth/oauth2/google/callback`
+3. **Backend Environment (`backend/.env` or Prod Secret Manager)**:
+   - Set `GOOGLE_OAUTH_ENABLED=true`, `GOOGLE_CLIENT_ID=<client-id>`, `GOOGLE_CLIENT_SECRET=<client-secret>`, `GOOGLE_REDIRECT_URI=<backend-callback-uri>`, and `GOOGLE_OAUTH_FRONTEND_CALLBACK_URL=<frontend-origin>/auth/oauth2/callback`.
+   - Never place `GOOGLE_CLIENT_SECRET` in `frontend/.env`, tracked config files, or client code.
+4. **Account Linking & Institutional Rules**:
+   - `STUDENT` sign-in/provisioning requires an eligible `@jecrc.ac.in` (or `@jecrcu.edu.in` when enabled) institutional email; personal `@gmail.com` and legacy `AI` branch emails are rejected.
+   - Existing verified accounts (`email_verified = true`) link once on matching normalized email; unverified accounts (`email_verified = false`) are never auto-linked; conflicting `google_subject_id` values are rejected.
+   - `ADMIN` and `COMPANY` accounts are never auto-provisioned via Google OAuth.
+5. **Troubleshooting**:
+   - *Button hidden on login*: Verify `GOOGLE_OAUTH_ENABLED=true` on the backend and that `/api/v1/auth/oauth2/google/authorize` returns `302` rather than `403`.
+   - *`invalid_oauth_state`*: Ensure cookies are enabled, clock skew is minimal, and `GOOGLE_REDIRECT_URI` matches the exact backend host/port.
+   - *`institutional_or_token_rejected`*: Confirm the Google account uses an allowed JECRC institutional email format (`name.branchYY@jecrc.ac.in`).
 
 ## 4. Frontend Configuration (`frontend/.env`)
 ```bash

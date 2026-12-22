@@ -202,6 +202,7 @@ npm --prefix frontend run build
 * **Migrations** (`database/migrations/` — see [`database/README.md`](database/README.md) for full classification and verification steps):
   * *Historical, data-dependent reconciliation (do not run on fresh DBs or blindly rerun)*: `phase1_branch_reconciliation.sql`, `phase2_admin_hierarchy.sql` (`_rollback.sql`), `phase3_branch_ai_to_aids.sql` (`_rollback.sql`)
   * *Reusable, idempotent additive indexes (safe to rerun)*: `phase7b_pt014_indexes.sql` (`_rollback.sql`), `phase7c_pt021_indexes.sql` (`_rollback.sql`)
+  * *Forward-only schema extensions*: `phase7d_pt016_application_cancelled_status.sql` (required before `PT-016`), `phase7e_google_oauth.sql` (required before Phase 7E Google OAuth; guarded `_rollback.sql` aborts if `google_subject_id` rows exist)
   * *Optional manual ledger pattern (no Flyway/Liquibase)*: [`database/schema_migration_history.sql`](database/schema_migration_history.sql)
 * **Safe Workflow**: `application.properties` defaults to `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}` (`application-test.properties` retains `create-drop` for isolated H2 tests). All schema, constraint, and index changes must use reviewed, versioned SQL migrations after a `mysqldump` backup—not Hibernate `ddl-auto=update`. Never run unreviewed destructive DDL on live data.
 
@@ -224,7 +225,8 @@ npm --prefix frontend run build
 * **Role-Based Access Control**: Separate `/student/login`, `/company/login`, and `/admin/login` portals with server-side `@PreAuthorize` enforcement and JWT-to-DB role validation.
 * **Database-Backed Branch Isolation**: `AdminScopeResolver` and `BranchAccessService` resolve `SUPER_ADMIN` / `BRANCH_ADMIN` scope from the database on every request (fail-closed).
 * **Company Verification & Account Status**: Only `VERIFIED` companies with enabled user accounts can host open placement drives.
-* **Secret Handling**: Secrets (`JWT_SECRET`, `DB_PASSWORD`, SMTP credentials) are loaded from `.env` / environment variables and excluded via `.gitignore`.
+* **Secret Handling**: Secrets (`JWT_SECRET`, `DB_PASSWORD`, SMTP credentials, `GOOGLE_CLIENT_SECRET`) are loaded from `.env` / environment variables and excluded via `.gitignore`.
+* **Optional Google OAuth 2.0 (Disabled by Default)**: Uses Authorization Code + PKCE (`S256`), JWKS ID-token verification, hashed single-use DB handoff codes, and strict institutional email/branch verification (`GOOGLE_OAUTH_ENABLED=false` by default; see [Setup Guide](docs/setup-guide.md)).
 
 ---
 
