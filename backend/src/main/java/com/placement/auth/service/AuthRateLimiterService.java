@@ -97,6 +97,18 @@ public class AuthRateLimiterService {
         );
     }
 
+    public void checkGoogleOAuth(HttpServletRequest request) {
+        if (!properties.isEnabled()) {
+            return;
+        }
+        String clientIp = resolveClientIp(request);
+        enforceLimit(
+                "oauth-google:" + clientIp,
+                properties.getOauth(),
+                "Too many Google OAuth requests from this network address. Please wait before trying again."
+        );
+    }
+
     public void checkRefresh(HttpServletRequest request) {
         if (!properties.isEnabled()) {
             return;

@@ -53,6 +53,10 @@ public class AuthRateLimitProperties {
     @Valid
     private EndpointLimit refresh = new EndpointLimit(30, 60);
 
+    @NotNull
+    @Valid
+    private EndpointLimit oauth = new EndpointLimit(20, 60);
+
     @Getter
     @Setter
     public static class EndpointLimit {

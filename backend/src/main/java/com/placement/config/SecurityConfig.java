@@ -77,7 +77,10 @@ public class SecurityConfig {
                             "/api/v1/auth/resend-otp",
                             "/api/v1/auth/login",
                             "/api/v1/auth/refresh",
-                            "/api/v1/auth/logout"
+                            "/api/v1/auth/logout",
+                            "/api/v1/auth/oauth2/google/authorize",
+                            "/api/v1/auth/oauth2/google/callback",
+                            "/api/v1/auth/oauth2/exchange"
                     ).permitAll();
                     auth.requestMatchers("/api/v1/admin/users/**").hasRole("SUPER_ADMIN");
                     auth.anyRequest().authenticated();

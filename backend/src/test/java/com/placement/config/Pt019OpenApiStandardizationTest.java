@@ -43,7 +43,10 @@ class Pt019OpenApiStandardizationTest {
             "POST /api/v1/auth/resend-otp",
             "POST /api/v1/auth/login",
             "POST /api/v1/auth/refresh",
-            "POST /api/v1/auth/logout"
+            "POST /api/v1/auth/logout",
+            "GET /api/v1/auth/oauth2/google/authorize",
+            "GET /api/v1/auth/oauth2/google/callback",
+            "POST /api/v1/auth/oauth2/exchange"
     );
 
     private static final List<String> PAGINATED_ENDPOINTS = List.of(

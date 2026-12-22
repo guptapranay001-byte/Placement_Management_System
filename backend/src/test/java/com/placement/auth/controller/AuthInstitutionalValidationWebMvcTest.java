@@ -10,6 +10,7 @@ import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.service.AuthRateLimiterService;
 import com.placement.auth.service.AuthService;
+import com.placement.auth.service.GoogleOAuthService;
 import com.placement.config.CorsConfig;
 import com.placement.config.CorsProperties;
 import com.placement.config.SecurityConfig;
@@ -62,6 +63,9 @@ class AuthInstitutionalValidationWebMvcTest {
 
     @MockitoBean
     private AuthRateLimiterService authRateLimiterService;
+
+    @MockitoBean
+    private GoogleOAuthService googleOAuthService;
 
     @MockitoBean
     private JwtService jwtService;

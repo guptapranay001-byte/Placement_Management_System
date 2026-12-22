@@ -6,6 +6,7 @@ import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.service.AuthRateLimiterService;
 import com.placement.auth.service.AuthService;
+import com.placement.auth.service.GoogleOAuthService;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.TokenRefreshException;
 import com.placement.config.CorsConfig;
@@ -56,6 +57,9 @@ class AuthControllerWebMvcTest {
 
     @MockitoBean
     private AuthRateLimiterService authRateLimiterService;
+
+    @MockitoBean
+    private GoogleOAuthService googleOAuthService;
 
     @MockitoBean
     private JwtService jwtService;

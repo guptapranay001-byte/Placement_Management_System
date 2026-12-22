@@ -3,6 +3,7 @@ package com.placement.auth.controller;
 import com.placement.auth.dto.*;
 import com.placement.auth.service.AuthRateLimiterService;
 import com.placement.auth.service.AuthService;
+import com.placement.auth.service.GoogleOAuthService;
 import com.placement.common.response.ApiResponse;
 import com.placement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
@@ -11,12 +12,16 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+
+import java.net.URI;
 
 /**
  * REST endpoints for authentication, JWT refresh rotation, logout, and active user lookup.
@@ -29,6 +34,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final AuthRateLimiterService authRateLimiterService;
+    private final GoogleOAuthService googleOAuthService;
 
     @PostMapping("/register")
     @SecurityRequirements
@@ -168,5 +174,70 @@ public class AuthController {
     public ResponseEntity<ApiResponse<UserSummaryResponse>> me(@AuthenticationPrincipal UserPrincipal principal) {
         UserSummaryResponse user = authService.getCurrentUser(principal.getId());
         return ResponseEntity.ok(ApiResponse.ok("Authenticated user profile fetched", user));
+    }
+
+    @GetMapping("/oauth2/google/authorize")
+    @SecurityRequirements
+    @Operation(summary = "Initiate Google OAuth 2.0 Authorization Code + PKCE S256 login")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "302", description = "Redirects to Google OAuth consent screen"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid portal parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Google OAuth authentication is disabled"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "OAuth rate limit exceeded")
+    })
+    public ResponseEntity<Void> authorizeGoogleOAuth(
+            @RequestParam(defaultValue = "STUDENT") LoginPortal portal,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        authRateLimiterService.checkGoogleOAuth(httpRequest);
+        String redirectUrl = googleOAuthService.initiateAuthorization(portal, httpRequest, httpResponse);
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .header(HttpHeaders.LOCATION, URI.create(redirectUrl).toString())
+                .build();
+    }
+
+    @GetMapping("/oauth2/google/callback")
+    @SecurityRequirements
+    @Operation(summary = "Handle Google OAuth 2.0 callback and issue single-use handoff code")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "302", description = "Redirects to frontend callback with single-use handoff code or error fragment"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Google OAuth authentication is disabled"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "OAuth rate limit exceeded")
+    })
+    public ResponseEntity<Void> handleGoogleOAuthCallback(
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) String state,
+            @RequestParam(required = false) String error,
+            @CookieValue(name = GoogleOAuthService.STATE_COOKIE_NAME, required = false) String stateCookie,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        authRateLimiterService.checkGoogleOAuth(httpRequest);
+        String redirectUrl = googleOAuthService.handleCallback(
+                code, state, error, stateCookie, httpRequest, httpResponse
+        );
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .header(HttpHeaders.LOCATION, URI.create(redirectUrl).toString())
+                .build();
+    }
+
+    @PostMapping("/oauth2/exchange")
+    @SecurityRequirements
+    @Operation(summary = "Exchange a single-use Google OAuth handoff code for PlaceTrack JWT tokens")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "OAuth login successful"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Invalid, expired, or replayed OAuth handoff code"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Google OAuth disabled, account disabled, unverified, or portal mismatch"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "OAuth rate limit exceeded")
+    })
+    public ResponseEntity<ApiResponse<AuthResponse>> exchangeGoogleOAuthHandoff(
+            @Valid @RequestBody OAuthHandoffExchangeRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        authRateLimiterService.checkGoogleOAuth(httpRequest);
+        AuthResponse response = googleOAuthService.exchangeHandoffCode(request.getCode());
+        return ResponseEntity.ok(ApiResponse.ok("Login successful", response));
     }
 }

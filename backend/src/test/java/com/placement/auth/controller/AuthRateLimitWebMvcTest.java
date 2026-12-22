@@ -12,6 +12,7 @@ import com.placement.auth.dto.VerifyEmailRequest;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.service.AuthRateLimiterService;
 import com.placement.auth.service.AuthService;
+import com.placement.auth.service.GoogleOAuthService;
 import com.placement.config.AuthRateLimitProperties;
 import com.placement.config.CorsConfig;
 import com.placement.config.CorsProperties;
@@ -93,6 +94,9 @@ class AuthRateLimitWebMvcTest {
 
     @MockitoBean
     private AuthService authService;
+
+    @MockitoBean
+    private GoogleOAuthService googleOAuthService;
 
     @MockitoBean
     private JwtService jwtService;
