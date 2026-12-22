@@ -11,6 +11,9 @@ import java.time.LocalDateTime;
 @Entity
 @Table(
         name = "users",
+        uniqueConstraints = {
+                @UniqueConstraint(name = "uk_users_google_subject", columnNames = "google_subject_id")
+        },
         indexes = {
                 @Index(name = "idx_users_role_branch", columnList = "role, branch"),
                 @Index(name = "idx_users_role_enabled_created", columnList = "role, enabled, created_at")
@@ -30,6 +33,9 @@ public class User {
 
     @Column(nullable = false, unique = true)
     private String email;
+
+    @Column(name = "google_subject_id", length = 255)
+    private String googleSubjectId;
 
     @JsonIgnore
     @Column(nullable = false)

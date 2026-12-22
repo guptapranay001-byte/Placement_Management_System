@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   id BIGINT NOT NULL AUTO_INCREMENT,
   full_name VARCHAR(255) NOT NULL,
   email VARCHAR(255) NOT NULL,
+  google_subject_id VARCHAR(255) NULL,
   password VARCHAR(255) NOT NULL,
   role ENUM('SUPER_ADMIN', 'BRANCH_ADMIN', 'COMPANY', 'STUDENT') NOT NULL,
   institution ENUM('JECRC_FOUNDATION', 'JECRC_UNIVERSITY') NULL,
@@ -23,6 +24,7 @@ CREATE TABLE IF NOT EXISTS users (
   created_at DATETIME(6) NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_users_email (email),
+  UNIQUE KEY uk_users_google_subject (google_subject_id),
   KEY idx_users_role_branch (role, branch),
   KEY idx_users_role_enabled_created (role, enabled, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -57,6 +59,21 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   KEY idx_refresh_tokens_user_id (user_id),
   KEY idx_refresh_tokens_expiry_date (expiry_date),
   CONSTRAINT fk_refresh_tokens_user FOREIGN KEY (user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS oauth_handoff_codes (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  code_hash VARCHAR(64) NOT NULL,
+  user_id BIGINT NOT NULL,
+  expected_portal VARCHAR(20) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  consumed_at DATETIME(6) NULL,
+  created_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_oauth_handoff_code_hash (code_hash),
+  KEY idx_oauth_handoff_user_id (user_id),
+  KEY idx_oauth_handoff_expires_at (expires_at),
+  CONSTRAINT fk_oauth_handoff_user FOREIGN KEY (user_id) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 2. Student Module

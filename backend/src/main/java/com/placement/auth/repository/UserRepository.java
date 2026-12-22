@@ -18,6 +18,12 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
 
     Optional<User> findByEmail(String email);
 
+    Optional<User> findByGoogleSubjectId(String googleSubjectId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.googleSubjectId = :googleSubjectId")
+    Optional<User> findByGoogleSubjectIdForUpdate(@Param("googleSubjectId") String googleSubjectId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.email = :email")
     Optional<User> findByEmailForUpdate(@Param("email") String email);
