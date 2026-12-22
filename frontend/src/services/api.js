@@ -34,6 +34,7 @@ function isAuthEndpoint(url = '') {
     url.includes('/auth/verify-email') ||
     url.includes('/auth/resend-otp') ||
     url.includes('/auth/refresh') ||
+    url.includes('/auth/oauth2/') ||
     (url.includes('/auth/logout') && !url.includes('/auth/logout-all'))
   );
 }

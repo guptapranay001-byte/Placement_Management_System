@@ -121,6 +121,15 @@ export function AuthProvider({ children }) {
     [clearSessionState]
   );
 
+  const completeOAuthSession = useCallback((authData) => {
+    if (!authData?.accessToken || !authData?.user?.role) {
+      throw new Error('Invalid authentication session received from Google OAuth.');
+    }
+    tokenStorage.setSession(authData);
+    setUser(authData.user);
+    return authData;
+  }, []);
+
   const register = useCallback(async (payload) => {
     if (payload?.role !== 'STUDENT' && payload?.role !== 'COMPANY') {
       throw new Error('Self-registration is restricted to STUDENT and COMPANY accounts.');
@@ -169,12 +178,13 @@ export function AuthProvider({ children }) {
       isAuthenticated: Boolean(user && tokenStorage.getAccessToken()),
       loading,
       login,
+      completeOAuthSession,
       register,
       logout,
       logoutAll,
       clearSession: clearSessionState,
     }),
-    [user, loading, login, register, logout, logoutAll, clearSessionState]
+    [user, loading, login, completeOAuthSession, register, logout, logoutAll, clearSessionState]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

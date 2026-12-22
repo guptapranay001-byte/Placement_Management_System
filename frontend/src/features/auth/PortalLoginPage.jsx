@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { authService } from '../../services/authService';
 import { parseApiError } from '../../utils/apiError';
 import { getHomeRouteForRole } from '../../utils/roleRoutes';
 import { evaluateStudentInstitutionalEmail } from './institutionalEmailUtils';
@@ -77,7 +78,33 @@ export function PortalLoginPage({ expectedPortal, expectedRole }) {
     password: '',
   });
   const [showPassword, setShowPassword] = useState(false);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
+  const [googleRedirecting, setGoogleRedirecting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!meta.showGooglePlaceholder) {
+      setGoogleOAuthEnabled(false);
+      return () => {
+        active = false;
+      };
+    }
+    authService.checkGoogleOAuthEnabled(portalKey).then((enabled) => {
+      if (active) {
+        setGoogleOAuthEnabled(Boolean(enabled));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [meta.showGooglePlaceholder, portalKey]);
+
+  const handleGoogleSignIn = () => {
+    if (!googleOAuthEnabled || googleRedirecting) return;
+    setGoogleRedirecting(true);
+    window.location.assign(authService.getGoogleOAuthAuthorizeUrl(portalKey));
+  };
   const [unverifiedEmailPrompt, setUnverifiedEmailPrompt] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
@@ -284,21 +311,20 @@ export function PortalLoginPage({ expectedPortal, expectedRole }) {
             </button>
           </form>
 
-          {meta.showGooglePlaceholder && (
+          {meta.showGooglePlaceholder && googleOAuthEnabled && (
             <div className="mt-5 border-t border-slate-100 pt-5">
               <button
                 type="button"
-                disabled
-                aria-disabled="true"
-                className="flex w-full cursor-not-allowed items-center justify-between rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-slate-500"
+                onClick={handleGoogleSignIn}
+                disabled={googleRedirecting || submitting}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <span>Continue with Google</span>
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800">
-                  Coming Soon
+                <span>
+                  {googleRedirecting ? 'Redirecting to Google...' : 'Continue with Google'}
                 </span>
               </button>
               <p className="mt-1.5 text-center text-[11px] text-slate-500">
-                Planned future integration — Google authentication is not enabled yet.
+                Use your verified JECRC institutional Google account.
               </p>
             </div>
           )}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   Info,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { authService } from '../../services/authService';
 import { parseApiError } from '../../utils/apiError';
 import { getHomeRouteForRole } from '../../utils/roleRoutes';
 import {
@@ -58,7 +59,33 @@ export function PortalRegisterPage({ fixedRole }) {
     password: '',
   });
   const [showPassword, setShowPassword] = useState(false);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
+  const [googleRedirecting, setGoogleRedirecting] = useState(false);
   const [emailTouched, setEmailTouched] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!isStudent) {
+      setGoogleOAuthEnabled(false);
+      return () => {
+        active = false;
+      };
+    }
+    authService.checkGoogleOAuthEnabled('STUDENT').then((enabled) => {
+      if (active) {
+        setGoogleOAuthEnabled(Boolean(enabled));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isStudent]);
+
+  const handleGoogleStudentSignUp = () => {
+    if (!isStudent || !googleOAuthEnabled || googleRedirecting) return;
+    setGoogleRedirecting(true);
+    window.location.assign(authService.getGoogleOAuthAuthorizeUrl('STUDENT'));
+  };
   const [error, setError] = useState('');
   const [pendingVerifyHint, setPendingVerifyHint] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -383,6 +410,24 @@ export function PortalRegisterPage({ fixedRole }) {
               {submitting ? 'Creating account...' : meta.title}
             </button>
           </form>
+
+          {isStudent && googleOAuthEnabled && (
+            <div className="mt-5 border-t border-slate-100 pt-5">
+              <button
+                type="button"
+                onClick={handleGoogleStudentSignUp}
+                disabled={googleRedirecting || submitting}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <span>
+                  {googleRedirecting ? 'Redirecting to Google...' : 'Continue with Google'}
+                </span>
+              </button>
+              <p className="mt-1.5 text-center text-[11px] text-slate-500">
+                Requires an eligible JECRC institutional email address.
+              </p>
+            </div>
+          )}
 
           <p className="mt-5 border-t border-slate-100 pt-5 text-center text-sm text-slate-600">
             {meta.loginPrompt}{' '}

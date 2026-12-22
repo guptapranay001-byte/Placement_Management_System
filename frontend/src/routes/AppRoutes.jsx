@@ -15,6 +15,7 @@ const AdminLoginPage = lazy(() => import('../pages/auth/AdminLoginPage'));
 const StudentRegisterPage = lazy(() => import('../pages/auth/StudentRegisterPage'));
 const CompanyRegisterPage = lazy(() => import('../pages/auth/CompanyRegisterPage'));
 const VerifyEmailPage = lazy(() => import('../pages/auth/VerifyEmailPage'));
+const OAuthCallbackPage = lazy(() => import('../pages/auth/OAuthCallbackPage'));
 
 const AdminDashboard = lazy(() => import('../pages/admin/Dashboard'));
 const ManageBranchAdmins = lazy(() => import('../pages/admin/ManageBranchAdmins'));
@@ -63,6 +64,7 @@ export function AppRoutes() {
     <Suspense fallback={<RouteLoadingFallback />}>
       <Routes>
         <Route path="/" element={<LandingPage />} />
+        <Route path="/auth/oauth2/callback" element={<OAuthCallbackPage />} />
 
         <Route element={<PublicRoute />}>
           <Route path="/student/login" element={<StudentLoginPage />} />
