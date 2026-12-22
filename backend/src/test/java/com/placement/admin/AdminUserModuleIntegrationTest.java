@@ -377,7 +377,8 @@ class AdminUserModuleIntegrationTest {
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(disabledLogin)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid email or password"));
 
         assertThatThrownBy(() -> adminScopeResolver.resolveForUser(itAdminId))
                 .isInstanceOf(ForbiddenOperationException.class);

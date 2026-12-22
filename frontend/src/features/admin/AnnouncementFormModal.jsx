@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Megaphone, AlertTriangle, Loader2, Send, X } from 'lucide-react';
+import { Megaphone, AlertTriangle, Loader2, Send, Save, Lock, X } from 'lucide-react';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import {
   ANNOUNCEMENT_TYPE_OPTIONS,
@@ -18,12 +18,18 @@ const INITIAL_FORM = {
 
 export function AnnouncementFormModal({
   open,
+  mode = 'create',
+  initialAnnouncement = null,
+  isBranchAdmin = false,
+  lockedBranch = '',
+  lockedBranchLabel = '',
   submitting = false,
   apiError = '',
   apiFieldErrors = {},
   onClose,
   onSubmit,
 }) {
+  const isEdit = mode === 'edit';
   const [form, setForm] = useState(INITIAL_FORM);
   const [clientErrors, setClientErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -32,12 +38,26 @@ export function AnnouncementFormModal({
 
   useEffect(() => {
     if (!open) return;
-    setForm(INITIAL_FORM);
+    if (isEdit && initialAnnouncement) {
+      setForm({
+        title: initialAnnouncement.title || '',
+        message: initialAnnouncement.message || '',
+        notificationType: initialAnnouncement.notificationType || 'GENERAL_ANNOUNCEMENT',
+        recipientRoles: ['STUDENT'],
+        recipientUserIdsText: '',
+        actionUrl: initialAnnouncement.actionUrl || '',
+      });
+    } else {
+      setForm({
+        ...INITIAL_FORM,
+        recipientRoles: ['STUDENT'],
+      });
+    }
     setClientErrors({});
     setFormError('');
     setConfirmOpen(false);
     setPendingPayload(null);
-  }, [open]);
+  }, [open, isEdit, initialAnnouncement]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -56,6 +76,7 @@ export function AnnouncementFormModal({
   const err = (field) => mergedErrors[field];
 
   const toggleRole = (roleValue) => {
+    if (isBranchAdmin || isEdit) return;
     setForm((prev) => {
       const exists = prev.recipientRoles.includes(roleValue);
       const nextRoles = exists
@@ -87,28 +108,42 @@ export function AnnouncementFormModal({
   const handlePreSubmit = (e) => {
     e.preventDefault();
     setFormError('');
-    const { errors, parsedUserIds } = validateAnnouncementForm(form);
+    const effectiveForm = isEdit
+      ? { ...form, recipientRoles: ['STUDENT'], recipientUserIdsText: '' }
+      : isBranchAdmin
+        ? { ...form, recipientRoles: ['STUDENT'] }
+        : form;
+
+    const { errors, parsedUserIds } = validateAnnouncementForm(effectiveForm);
     if (Object.keys(errors).length > 0) {
       setClientErrors(errors);
       setFormError('Please correct the highlighted announcement fields.');
       return;
     }
 
-    const payload = {
-      title: form.title.trim(),
-      message: form.message.trim(),
-      notificationType: form.notificationType,
-      recipientRoles: form.recipientRoles,
-      recipientUserIds: parsedUserIds,
-      actionUrl: form.actionUrl.trim() ? form.actionUrl.trim() : null,
-    };
+    const payload = isEdit
+      ? {
+          title: form.title.trim(),
+          message: form.message.trim(),
+          notificationType: form.notificationType,
+          actionUrl: form.actionUrl.trim() ? form.actionUrl.trim() : null,
+        }
+      : {
+          title: form.title.trim(),
+          message: form.message.trim(),
+          notificationType: form.notificationType,
+          recipientRoles: isBranchAdmin ? ['STUDENT'] : form.recipientRoles,
+          recipientUserIds: parsedUserIds,
+          actionUrl: form.actionUrl.trim() ? form.actionUrl.trim() : null,
+          ...(isBranchAdmin && lockedBranch ? { branch: lockedBranch } : {}),
+        };
     setPendingPayload(payload);
     setConfirmOpen(true);
   };
 
   const handleConfirmedSend = async () => {
     if (!pendingPayload) return;
-    await onSubmit?.(pendingPayload);
+    await onSubmit?.(pendingPayload, isEdit ? initialAnnouncement?.id : undefined);
     setConfirmOpen(false);
   };
 
@@ -135,10 +170,14 @@ export function AnnouncementFormModal({
                   id="create-announcement-title"
                   className="text-base font-bold text-slate-900"
                 >
-                  Broadcast Announcement
+                  {isEdit ? 'Edit Announcement' : 'Broadcast Announcement'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Send an announcement immediately to selected roles and/or specific user IDs.
+                  {isEdit
+                    ? 'Update announcement details for existing recipients.'
+                    : isBranchAdmin
+                      ? `Send an announcement to STUDENT accounts in ${lockedBranchLabel || lockedBranch || 'your assigned branch'}.`
+                      : 'Send an announcement immediately to selected roles and/or specific user IDs.'}
                 </p>
               </div>
             </div>
@@ -224,60 +263,81 @@ export function AnnouncementFormModal({
               )}
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700">
-                Target Recipient Roles
-              </label>
-              <div className="mt-2 flex flex-wrap gap-3">
-                {RECIPIENT_ROLE_OPTIONS.map((opt) => {
-                  const checked = form.recipientRoles.includes(opt.value);
-                  return (
-                    <label
-                      key={opt.value}
-                      className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
-                        checked
-                          ? 'border-blue-600 bg-blue-50 text-blue-800'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleRole(opt.value)}
-                      />
-                      {opt.label}
-                    </label>
-                  );
-                })}
+            {isEdit ? (
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+                <Lock className="h-4 w-4 shrink-0 text-slate-500" />
+                <span>
+                  Recipients ({initialAnnouncement?.targetRoles || 'existing audience'}) cannot be changed when editing a sent announcement.
+                </span>
               </div>
-              {err('recipients') && (
-                <p className="mt-1 text-xs text-red-600">{err('recipients')}</p>
-              )}
-              {err('recipientRoles') && (
-                <p className="mt-1 text-xs text-red-600">{err('recipientRoles')}</p>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            ) : isBranchAdmin ? (
+              <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
+                <Lock className="h-4 w-4 shrink-0 text-blue-700" />
+                <span>
+                  Target audience is locked to <strong>STUDENT</strong> accounts in{' '}
+                  <strong>{lockedBranchLabel || lockedBranch || 'your assigned branch'}</strong>.
+                </span>
+              </div>
+            ) : (
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Specific Recipient User IDs (Optional)
+                  Target Recipient Roles
                 </label>
-                <input
-                  type="text"
-                  placeholder="e.g. 2, 5, 11"
-                  value={form.recipientUserIdsText}
-                  onChange={(e) =>
-                    handleFieldChange('recipientUserIdsText', e.target.value)
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-                {err('recipientUserIds') && (
-                  <p className="mt-1 text-xs text-red-600">{err('recipientUserIds')}</p>
+                <div className="mt-2 flex flex-wrap gap-3">
+                  {RECIPIENT_ROLE_OPTIONS.map((opt) => {
+                    const checked = form.recipientRoles.includes(opt.value);
+                    return (
+                      <label
+                        key={opt.value}
+                        className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                          checked
+                            ? 'border-blue-600 bg-blue-50 text-blue-800'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleRole(opt.value)}
+                        />
+                        {opt.label}
+                      </label>
+                    );
+                  })}
+                </div>
+                {err('recipients') && (
+                  <p className="mt-1 text-xs text-red-600">{err('recipients')}</p>
+                )}
+                {err('recipientRoles') && (
+                  <p className="mt-1 text-xs text-red-600">{err('recipientRoles')}</p>
                 )}
               </div>
+            )}
 
-              <div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {!isEdit && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Specific Recipient User IDs (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder={
+                      isBranchAdmin ? 'Student IDs in your branch, e.g. 2, 5' : 'e.g. 2, 5, 11'
+                    }
+                    value={form.recipientUserIdsText}
+                    onChange={(e) =>
+                      handleFieldChange('recipientUserIdsText', e.target.value)
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  {err('recipientUserIds') && (
+                    <p className="mt-1 text-xs text-red-600">{err('recipientUserIds')}</p>
+                  )}
+                </div>
+              )}
+
+              <div className={isEdit ? 'sm:col-span-2' : ''}>
                 <label className="block text-xs font-medium text-slate-700">
                   Action URL (Optional)
                 </label>
@@ -310,10 +370,12 @@ export function AnnouncementFormModal({
               >
                 {submitting ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : isEdit ? (
+                  <Save className="h-3.5 w-3.5" />
                 ) : (
                   <Send className="h-3.5 w-3.5" />
                 )}
-                Send Announcement
+                {isEdit ? 'Save Changes' : 'Send Announcement'}
               </button>
             </div>
           </form>
@@ -322,9 +384,13 @@ export function AnnouncementFormModal({
 
       <ConfirmDialog
         open={confirmOpen}
-        title="Confirm Broadcast Announcement"
-        description={`Send announcement "${pendingPayload?.title}" immediately to the selected target audience?`}
-        confirmLabel="Yes, Broadcast Now"
+        title={isEdit ? 'Confirm Announcement Update' : 'Confirm Broadcast Announcement'}
+        description={
+          isEdit
+            ? `Save changes to announcement "${pendingPayload?.title}" and update delivered notifications?`
+            : `Send announcement "${pendingPayload?.title}" immediately to the selected target audience?`
+        }
+        confirmLabel={isEdit ? 'Save Changes' : 'Yes, Broadcast Now'}
         variant="primary"
         confirmLoading={submitting}
         onConfirm={handleConfirmedSend}

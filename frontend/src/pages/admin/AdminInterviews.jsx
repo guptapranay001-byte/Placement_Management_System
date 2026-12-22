@@ -21,8 +21,15 @@ import { interviewService } from '../../services/interviewService';
 import { applicationService } from '../../services/applicationService';
 import { placementService } from '../../services/placementService';
 import { companyService } from '../../services/companyService';
+import { useAuth } from '../../hooks/useAuth';
 import { parseApiError } from '../../utils/apiError';
 import { fetchAllPages } from '../../utils/paginationUtils';
+import {
+  canDeleteInterviewsRole,
+  canViewCompanyDirectoryRole,
+  isSuperAdminRole,
+} from '../../utils/roleRoutes';
+import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import { formatDateTime, formatEnumLabel } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -51,6 +58,12 @@ const INITIAL_FILTERS = {
 };
 
 export default function AdminInterviews() {
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const canDeleteInterviews = canDeleteInterviewsRole(user?.role);
+  const canViewCompanies = canViewCompanyDirectoryRole(user?.role);
+  const assignedBranchLabel = user?.branch ? getBranchLabel(user.branch) : 'Assigned Branch';
+
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQueryAppId = searchParams.get('applicationId') || '';
 
@@ -105,8 +118,11 @@ export default function AdminInterviews() {
   const [actionError, setActionError] = useState('');
 
   const loadReferenceOptions = useCallback(async () => {
+    const companiesPromise = canViewCompanies
+      ? fetchAllPages((pageParams) => companyService.listCompanies(pageParams))
+      : Promise.resolve([]);
     const [coRes, drRes, appRes] = await Promise.allSettled([
-      fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
+      companiesPromise,
       fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
       fetchAllPages((pageParams) => applicationService.getAdminApplications(pageParams)),
     ]);
@@ -116,7 +132,7 @@ export default function AdminInterviews() {
     setEligibleApplications(
       allApps.filter((app) => canScheduleInterviewForApplicationStatus(app.status))
     );
-  }, []);
+  }, [canViewCompanies]);
 
   const loadInterviews = useCallback(async () => {
     setLoading(true);
@@ -128,7 +144,9 @@ export default function AdminInterviews() {
       sort: 'scheduledAt,asc',
     };
     if (appliedFilters.search.trim()) params.search = appliedFilters.search.trim();
-    if (appliedFilters.companyId) params.companyId = Number(appliedFilters.companyId);
+    if (isSuperAdmin && appliedFilters.companyId) {
+      params.companyId = Number(appliedFilters.companyId);
+    }
     if (appliedFilters.driveId) params.driveId = Number(appliedFilters.driveId);
     if (appliedFilters.studentId.trim()) {
       const sId = Number.parseInt(appliedFilters.studentId.trim(), 10);
@@ -157,7 +175,7 @@ export default function AdminInterviews() {
     } finally {
       setLoading(false);
     }
-  }, [appliedFilters, page]);
+  }, [appliedFilters, isSuperAdmin, page]);
 
   useEffect(() => {
     loadReferenceOptions();
@@ -379,9 +397,16 @@ export default function AdminInterviews() {
                   {pagedInterviews.totalElements || 0} interviews
                 </span>
               )}
+              {!isSuperAdmin && (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  Branch: {assignedBranchLabel}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Coordinate interview schedules across companies and drives, moderate statuses, record feedback, or delete cancelled rounds.
+              {isSuperAdmin
+                ? 'Coordinate interview schedules across companies and drives, moderate statuses, record feedback, or delete cancelled rounds.'
+                : `Schedule, reschedule, update statuses, and record interview feedback for students in ${assignedBranchLabel}.`}
             </p>
           </div>
 
@@ -411,23 +436,25 @@ export default function AdminInterviews() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Company</label>
-              <select
-                value={filters.companyId}
-                onChange={(e) =>
-                  setFilters((prev) => ({ ...prev, companyId: e.target.value }))
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="">All Companies</option>
-                {companyOptions.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.companyName}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {isSuperAdmin && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Company</label>
+                <select
+                  value={filters.companyId}
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, companyId: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">All Companies</option>
+                  {companyOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.companyName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-600">Drive</label>
@@ -657,14 +684,16 @@ export default function AdminInterviews() {
                         Feedback
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(item)}
-                      title="Delete Interview"
-                      className="rounded-lg border border-red-200 bg-white p-2 text-red-700 hover:bg-red-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {canDeleteInterviews && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(item)}
+                        title="Delete Interview"
+                        className="rounded-lg border border-red-200 bg-white p-2 text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>
@@ -733,7 +762,7 @@ export default function AdminInterviews() {
         onOpenEdit={(item) => handleOpenEditModal(item)}
         onOpenFeedback={(item) => handleOpenFeedback(item)}
         onUpdateStatus={handleUpdateStatus}
-        onDeleteInterview={(item) => setDeleteTarget(item)}
+        onDeleteInterview={canDeleteInterviews ? (item) => setDeleteTarget(item) : undefined}
       />
 
       <InterviewFeedbackModal
@@ -749,22 +778,24 @@ export default function AdminInterviews() {
         onSubmit={handleSubmitFeedback}
       />
 
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        title="Delete Interview Record"
-        description={
-          deleteTarget
-            ? `Permanently delete interview "${deleteTarget.roundName}" for ${deleteTarget.studentName}?`
-            : ''
-        }
-        confirmLabel="Yes, Delete Interview"
-        variant="danger"
-        confirmLoading={deleting}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => {
-          if (!deleting) setDeleteTarget(null);
-        }}
-      />
+      {canDeleteInterviews && (
+        <ConfirmDialog
+          open={Boolean(deleteTarget)}
+          title="Delete Interview Record"
+          description={
+            deleteTarget
+              ? `Permanently delete interview "${deleteTarget.roundName}" for ${deleteTarget.studentName}?`
+              : ''
+          }
+          confirmLabel="Yes, Delete Interview"
+          variant="danger"
+          confirmLoading={deleting}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -292,7 +292,7 @@ export function buildAnalyticsReportCsv({
     appendCsvSection(
       lines,
       'APPLICATION STATUS SUMMARY',
-      ['Total', 'Applied', 'Under Review', 'Shortlisted', 'Selected', 'Rejected', 'Withdrawn'],
+      ['Total', 'Applied', 'Under Review', 'Shortlisted', 'Selected', 'Rejected', 'Withdrawn', 'Cancelled'],
       [
         [
           applications.totalApplications ?? 0,
@@ -302,6 +302,7 @@ export function buildAnalyticsReportCsv({
           applications.selected ?? 0,
           applications.rejected ?? 0,
           applications.withdrawn ?? 0,
+          applications.cancelled ?? 0,
         ],
       ]
     );
@@ -309,7 +310,7 @@ export function buildAnalyticsReportCsv({
     appendCsvSection(
       lines,
       'APPLICATION OUTCOMES BY BRANCH',
-      ['Branch', 'Total Applications', 'Shortlisted', 'Selected', 'Rejected', 'Withdrawn'],
+      ['Branch', 'Total Applications', 'Shortlisted', 'Selected', 'Rejected', 'Withdrawn', 'Cancelled'],
       (applications.branchBreakdown || []).map((b) => [
         b.branch || 'Unspecified',
         b.totalApplications ?? 0,
@@ -317,13 +318,14 @@ export function buildAnalyticsReportCsv({
         b.selected ?? 0,
         b.rejected ?? 0,
         b.withdrawn ?? 0,
+        b.cancelled ?? 0,
       ])
     );
 
     appendCsvSection(
       lines,
       'APPLICATION OUTCOMES BY COMPANY',
-      ['Company ID', 'Company Name', 'Total Applications', 'Shortlisted', 'Selected', 'Rejected', 'Withdrawn'],
+      ['Company ID', 'Company Name', 'Total Applications', 'Shortlisted', 'Selected', 'Rejected', 'Withdrawn', 'Cancelled'],
       (applications.companyBreakdown || []).map((c) => [
         c.companyId,
         c.companyName,
@@ -332,6 +334,7 @@ export function buildAnalyticsReportCsv({
         c.selected ?? 0,
         c.rejected ?? 0,
         c.withdrawn ?? 0,
+        c.cancelled ?? 0,
       ])
     );
   }

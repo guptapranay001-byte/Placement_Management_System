@@ -409,6 +409,7 @@ export default function Dashboard() {
             <StatPill label="Selected" value={applications?.selected ?? 0} tone="emerald" />
             <StatPill label="Rejected" value={applications?.rejected ?? 0} tone="red" />
             <StatPill label="Withdrawn" value={applications?.withdrawn ?? 0} tone="slate" />
+            <StatPill label="Cancelled" value={applications?.cancelled ?? 0} tone="red" />
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4">

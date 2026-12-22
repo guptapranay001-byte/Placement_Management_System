@@ -145,21 +145,21 @@ class DashboardControllerWebMvcTest {
     }
 
     @Test
-    void analyticsEndpoints_areAdminOnlyAndBindFilters() throws Exception {
+    void analyticsEndpoints_allowSuperAndBranchAdminAndForbidStudentAndCompany() throws Exception {
         mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
         mockBearerAuth(2L, "branch.cse@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
         mockBearerAuth(20L, "hr@acme.com", UserRole.COMPANY, "company-token");
 
-        when(analyticsService.getPlacementAnalytics(any()))
+        when(analyticsService.getPlacementAnalytics(any(), any()))
                 .thenReturn(PlacementAnalyticsResponse.builder().overallPlacementPercentage(new BigDecimal("60.00")).build());
-        when(analyticsService.getCompanyAnalytics(any(), any()))
+        when(analyticsService.getCompanyAnalytics(any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of())));
-        when(analyticsService.getPackageAnalytics(any()))
+        when(analyticsService.getPackageAnalytics(any(), any()))
                 .thenReturn(PackageAnalyticsResponse.builder().averageCtcLpa(new BigDecimal("14.50")).build());
-        when(analyticsService.getRecruitmentTrends(any()))
+        when(analyticsService.getRecruitmentTrends(any(), any()))
                 .thenReturn(RecruitmentTrendsResponse.builder().monthlyTrends(List.of()).build());
-        when(analyticsService.getApplicationAnalytics(any()))
+        when(analyticsService.getApplicationAnalytics(any(), any()))
                 .thenReturn(ApplicationAnalyticsResponse.builder().totalApplications(12L).build());
 
         for (String path : List.of(
@@ -171,7 +171,7 @@ class DashboardControllerWebMvcTest {
         )) {
             mockMvc.perform(get(path)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isOk());
             mockMvc.perform(get(path)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
                     .andExpect(status().isForbidden());

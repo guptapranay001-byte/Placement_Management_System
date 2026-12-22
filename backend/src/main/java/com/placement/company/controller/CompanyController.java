@@ -8,6 +8,8 @@ import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.service.CompanyService;
 import com.placement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/companies")
 @RequiredArgsConstructor
+@SecurityRequirement(name = "bearerAuth")
 @Tag(name = "Companies", description = "Company profile management, recruiter details, and admin verification")
 public class CompanyController {
 
@@ -35,6 +38,13 @@ public class CompanyController {
     @PostMapping("/me")
     @PreAuthorize("hasRole('COMPANY')")
     @Operation(summary = "Create the authenticated company's profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "Company profile created successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Company access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Company profile or name already exists")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> createOwnProfile(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CompanyProfileRequest request
@@ -47,6 +57,12 @@ public class CompanyController {
     @GetMapping("/me")
     @PreAuthorize("hasRole('COMPANY')")
     @Operation(summary = "Retrieve the authenticated company's profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Company profile fetched"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Company access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Company profile not found")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> getOwnProfile(
             @AuthenticationPrincipal UserPrincipal principal
     ) {
@@ -57,6 +73,14 @@ public class CompanyController {
     @PutMapping("/me")
     @PreAuthorize("hasRole('COMPANY')")
     @Operation(summary = "Update the authenticated company's profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Company profile updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Company access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Company profile not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Company name conflict")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> updateOwnProfile(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CompanyProfileRequest request
@@ -68,6 +92,13 @@ public class CompanyController {
     @PatchMapping("/me/recruiter")
     @PreAuthorize("hasRole('COMPANY')")
     @Operation(summary = "Update primary recruiter contact details for the authenticated company")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Recruiter details updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Company access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Company profile not found")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> updateOwnRecruiterInfo(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody UpdateRecruiterInfoRequest request
@@ -79,6 +110,14 @@ public class CompanyController {
     @PostMapping
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: create a company profile linked to an existing COMPANY user")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "Company record created successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed or target user is not COMPANY"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Target company user not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Company profile or name already exists")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> createCompanyByAdmin(
             @Valid @RequestBody AdminCreateCompanyRequest request
     ) {
@@ -90,6 +129,12 @@ public class CompanyController {
     @GetMapping
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: list and filter companies with pagination")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Companies fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid filter or sort parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required")
+    })
     public ResponseEntity<ApiResponse<PagedResponse<CompanySummaryResponse>>> listCompanies(
             @RequestParam(required = false) String industry,
             @RequestParam(required = false) String location,
@@ -108,6 +153,12 @@ public class CompanyController {
     @GetMapping("/unprofiled-users")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: list registered COMPANY users who do not yet have a company profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Unprofiled company users fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid filter or sort parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required")
+    })
     public ResponseEntity<ApiResponse<PagedResponse<UnprofiledCompanyUserResponse>>> listUnprofiledCompanyUsers(
             @RequestParam(required = false) String search,
             @ParameterObject
@@ -120,6 +171,12 @@ public class CompanyController {
     @GetMapping("/{companyId}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: fetch full company profile by company ID")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Company record fetched"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Company record not found")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> getCompanyById(@PathVariable Long companyId) {
         CompanyProfileResponse profile = companyService.getCompanyById(companyId);
         return ResponseEntity.ok(ApiResponse.ok("Company record fetched", profile));
@@ -128,6 +185,14 @@ public class CompanyController {
     @PutMapping("/{companyId}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: update a company profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Company record updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Company record not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Company name conflict")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> updateCompanyByAdmin(
             @PathVariable Long companyId,
             @Valid @RequestBody CompanyProfileRequest request
@@ -139,6 +204,13 @@ public class CompanyController {
     @PatchMapping("/{companyId}/verification")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: verify or reject a company profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Company verification status updated"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Company record not found")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> updateVerificationStatus(
             @PathVariable Long companyId,
             @AuthenticationPrincipal UserPrincipal adminPrincipal,
@@ -153,6 +225,13 @@ public class CompanyController {
     @PatchMapping("/{companyId}/account-status")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: enable or disable the associated COMPANY user account")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Company account status updated"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Company record not found")
+    })
     public ResponseEntity<ApiResponse<CompanyProfileResponse>> updateCompanyAccountStatus(
             @PathVariable Long companyId,
             @Valid @RequestBody CompanyAccountStatusRequest request
@@ -164,6 +243,13 @@ public class CompanyController {
     @DeleteMapping("/{companyId}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: delete a company profile record")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Company profile deleted successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Company record not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Company has existing placement drives")
+    })
     public ResponseEntity<ApiResponse<Void>> deleteCompany(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long companyId

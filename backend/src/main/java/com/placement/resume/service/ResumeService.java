@@ -91,7 +91,7 @@ public class ResumeService {
                 .orElseThrow(() -> new ResourceNotFoundException("Resume version not found with id: " + versionId));
 
         if (!resume.getStudent().getId().equals(student.getId())) {
-            throw new ForbiddenOperationException("You are not authorized to access another student's resume");
+            throw new ResourceNotFoundException("Resume version not found with id: " + versionId);
         }
         return buildDownloadPayload(resume);
     }

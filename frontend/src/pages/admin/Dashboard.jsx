@@ -353,6 +353,7 @@ export default function Dashboard() {
                 ['Selected', applications?.selected ?? 0],
                 ['Rejected', applications?.rejected ?? 0],
                 ['Withdrawn', applications?.withdrawn ?? 0],
+                ['Cancelled', applications?.cancelled ?? 0],
               ]}
             />
             <StageRow

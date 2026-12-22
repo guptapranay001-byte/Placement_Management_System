@@ -7,9 +7,12 @@ import com.placement.common.response.ApiResponse;
 import com.placement.common.response.PagedResponse;
 import com.placement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -29,6 +32,7 @@ import java.time.LocalDateTime;
 @RestController
 @RequestMapping("/api/v1/attendance")
 @RequiredArgsConstructor
+@SecurityRequirement(name = "bearerAuth")
 @Tag(name = "Attendance", description = "Placement drive applicant attendance management and student history")
 public class AttendanceController {
 
@@ -37,8 +41,16 @@ public class AttendanceController {
     // --- Admin Attendance Management ---
 
     @PostMapping
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Admin: mark attendance for a single placement drive application")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
+    @Operation(summary = "Admin: mark attendance for a single placement drive application (branch-scoped for BRANCH_ADMIN)")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "Attendance recorded successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed or ineligible application status"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or application outside branch scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Application not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Attendance already recorded for application")
+    })
     public ResponseEntity<ApiResponse<AttendanceResponse>> markAttendance(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody MarkAttendanceRequest request
@@ -49,8 +61,16 @@ public class AttendanceController {
     }
 
     @PostMapping("/bulk")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Admin: atomically mark attendance for multiple applicants of one drive")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
+    @Operation(summary = "Admin: atomically mark attendance for multiple applicants of one drive (branch-scoped for BRANCH_ADMIN)")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "Bulk attendance recorded successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed, drive mismatch, or ineligible application status"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or cross-branch record in batch"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Placement drive or application not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Attendance already recorded for one or more applications")
+    })
     public ResponseEntity<ApiResponse<BulkAttendanceResponse>> markBulkAttendance(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody BulkAttendanceRequest request
@@ -61,34 +81,58 @@ public class AttendanceController {
     }
 
     @GetMapping
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Admin: search and paginate attendance records with filters")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
+    @Operation(summary = "Admin: search and paginate attendance records with filters (branch-scoped for BRANCH_ADMIN)")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Attendance records fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid filter or sort parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or cross-branch access denied")
+    })
     public ResponseEntity<ApiResponse<PagedResponse<AttendanceResponse>>> listAttendanceForAdmin(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long driveId,
             @RequestParam(required = false) Long applicationId,
             @RequestParam(required = false) Long studentId,
             @RequestParam(required = false) AttendanceStatus status,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dateTo,
-            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+            @RequestParam(required = false) String branch,
+            @ParameterObject @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
         PagedResponse<AttendanceResponse> page = attendanceService.listAttendanceForAdmin(
-                driveId, applicationId, studentId, status, dateFrom, dateTo, pageable
+                principal.getId(), driveId, applicationId, studentId, status, dateFrom, dateTo, branch, pageable
         );
         return ResponseEntity.ok(ApiResponse.ok("Attendance records fetched successfully", page));
     }
 
     @GetMapping("/{attendanceId}")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Admin: view a single attendance record by ID")
-    public ResponseEntity<ApiResponse<AttendanceResponse>> getAttendanceForAdmin(@PathVariable Long attendanceId) {
-        AttendanceResponse response = attendanceService.getAttendanceForAdmin(attendanceId);
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
+    @Operation(summary = "Admin: view a single attendance record by ID (branch-scoped for BRANCH_ADMIN)")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Attendance record fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or record outside branch scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Attendance record not found")
+    })
+    public ResponseEntity<ApiResponse<AttendanceResponse>> getAttendanceForAdmin(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long attendanceId
+    ) {
+        AttendanceResponse response = attendanceService.getAttendanceForAdmin(principal.getId(), attendanceId);
         return ResponseEntity.ok(ApiResponse.ok("Attendance record fetched successfully", response));
     }
 
     @PutMapping("/{attendanceId}")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Admin: correct status or remarks on an existing attendance record")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
+    @Operation(summary = "Admin: correct status or remarks on an existing attendance record (branch-scoped for BRANCH_ADMIN)")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Attendance updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed or ineligible application status"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or record outside branch scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Attendance record not found")
+    })
     public ResponseEntity<ApiResponse<AttendanceResponse>> updateAttendance(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long attendanceId,
@@ -101,32 +145,63 @@ public class AttendanceController {
     @DeleteMapping("/{attendanceId}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: delete an attendance record")
-    public ResponseEntity<ApiResponse<Void>> deleteAttendance(@PathVariable Long attendanceId) {
-        attendanceService.deleteAttendance(attendanceId);
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Attendance record deleted successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Attendance record not found")
+    })
+    public ResponseEntity<ApiResponse<Void>> deleteAttendance(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long attendanceId
+    ) {
+        attendanceService.deleteAttendance(principal.getId(), attendanceId);
         return ResponseEntity.ok(ApiResponse.ok("Attendance record deleted successfully", null));
     }
 
     // --- Drive-wise Admin Endpoints ---
 
     @GetMapping("/drives/{driveId}")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Admin: list attendance records for all marked applicants of a drive")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
+    @Operation(summary = "Admin: list attendance records for applicants of a drive (branch-scoped for BRANCH_ADMIN)")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Drive attendance fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid filter or sort parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or drive/branch outside scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Placement drive not found")
+    })
     public ResponseEntity<ApiResponse<PagedResponse<AttendanceResponse>>> listDriveAttendance(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long driveId,
             @RequestParam(required = false) AttendanceStatus status,
-            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+            @RequestParam(required = false) String branch,
+            @ParameterObject @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
-        PagedResponse<AttendanceResponse> page = attendanceService.listDriveAttendance(driveId, status, pageable);
+        PagedResponse<AttendanceResponse> page = attendanceService.listDriveAttendance(
+                principal.getId(), driveId, status, branch, pageable
+        );
         return ResponseEntity.ok(ApiResponse.ok("Drive attendance fetched successfully", page));
     }
 
     @GetMapping("/drives/{driveId}/summary")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Admin: fetch aggregate attendance summary metrics for a placement drive")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
+    @Operation(summary = "Admin: fetch aggregate attendance summary metrics for a placement drive (branch-scoped for BRANCH_ADMIN)")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Drive attendance summary fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid branch filter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or drive/branch outside scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Placement drive not found")
+    })
     public ResponseEntity<ApiResponse<DriveAttendanceSummaryResponse>> getDriveAttendanceSummary(
-            @PathVariable Long driveId
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long driveId,
+            @RequestParam(required = false) String branch
     ) {
-        DriveAttendanceSummaryResponse summary = attendanceService.getDriveAttendanceSummary(driveId);
+        DriveAttendanceSummaryResponse summary = attendanceService.getDriveAttendanceSummary(
+                principal.getId(), driveId, branch
+        );
         return ResponseEntity.ok(ApiResponse.ok("Drive attendance summary fetched successfully", summary));
     }
 
@@ -135,11 +210,18 @@ public class AttendanceController {
     @GetMapping("/me")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Student: view own placement drive attendance history")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student attendance history fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid filter or sort parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Student access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<PagedResponse<StudentAttendanceResponse>>> listMyAttendance(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long driveId,
             @RequestParam(required = false) AttendanceStatus status,
-            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+            @ParameterObject @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
         PagedResponse<StudentAttendanceResponse> page = attendanceService.listMyAttendance(
                 principal.getId(), driveId, status, pageable
@@ -150,6 +232,12 @@ public class AttendanceController {
     @GetMapping("/me/summary")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Student: fetch own aggregate placement drive attendance statistics")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student attendance summary fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Student access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<StudentAttendanceSummaryResponse>> getMyAttendanceSummary(
             @AuthenticationPrincipal UserPrincipal principal
     ) {

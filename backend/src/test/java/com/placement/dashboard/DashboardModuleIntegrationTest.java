@@ -514,11 +514,19 @@ class DashboardModuleIntegrationTest {
                     .andExpect(jsonPath("$.data.driveStatistics.totalAccessibleDrives").value(expectedDrives))
                     .andExpect(jsonPath("$.data.driveStatistics.currentlyOpenDrives").value(expectedCurrentlyOpen));
 
-            // BRANCH_ADMIN remains strictly blocked from global dashboard & global analytics
+            // BRANCH_ADMIN remains strictly blocked from global dashboard, while analytics is branch-scoped
             mockMvc.perform(get("/api/v1/dashboard/admin")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + branchTokens.get(b)))
                     .andExpect(status().isForbidden());
             mockMvc.perform(get("/api/v1/analytics/placement")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + branchTokens.get(b)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.totalRegisteredStudents").value(1))
+                    .andExpect(jsonPath("$.data.placedStudents").value(expectedPlaced))
+                    .andExpect(jsonPath("$.data.branchWisePlacement[0].branch").value(b.getCode()));
+            DepartmentBranch otherBranch = (b == DepartmentBranch.CSE) ? DepartmentBranch.CSAI : DepartmentBranch.CSE;
+            mockMvc.perform(get("/api/v1/analytics/placement")
+                            .param("branch", otherBranch.getCode())
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + branchTokens.get(b)))
                     .andExpect(status().isForbidden());
         }

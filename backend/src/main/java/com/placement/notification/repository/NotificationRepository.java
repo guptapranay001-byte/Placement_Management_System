@@ -1,6 +1,7 @@
 package com.placement.notification.repository;
 
 import com.placement.notification.entity.Notification;
+import com.placement.notification.entity.NotificationType;
 import jakarta.persistence.Tuple;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -63,4 +64,27 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
               and n.read = true
             """)
     int deleteAllReadByRecipientUserId(@Param("recipientUserId") Long recipientUserId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Notification n
+            set n.title = :title,
+                n.message = :message,
+                n.notificationType = :notificationType,
+                n.actionUrl = :actionUrl,
+                n.updatedAt = :updatedAt
+            where n.announcement.id = :announcementId
+            """)
+    int updateAnnouncementNotifications(
+            @Param("announcementId") Long announcementId,
+            @Param("title") String title,
+            @Param("message") String message,
+            @Param("notificationType") NotificationType notificationType,
+            @Param("actionUrl") String actionUrl,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("delete from Notification n where n.announcement.id = :announcementId")
+    int deleteAllByAnnouncementId(@Param("announcementId") Long announcementId);
 }

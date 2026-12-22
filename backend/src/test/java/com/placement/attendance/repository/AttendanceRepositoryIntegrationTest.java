@@ -131,7 +131,8 @@ class AttendanceRepositoryIntegrationTest {
                 drive1.getId(),
                 AttendanceStatus.PRESENT,
                 AttendanceStatus.ABSENT,
-                ApplicationStatus.attendanceExcludedStatuses()
+                ApplicationStatus.attendanceExcludedStatuses(),
+                null
         );
         assertThat(driveCounts.get(0, Number.class).longValue()).isEqualTo(2L);
         assertThat(driveCounts.get(1, Number.class).longValue()).isEqualTo(1L);

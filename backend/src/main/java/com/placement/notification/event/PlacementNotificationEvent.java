@@ -2,12 +2,15 @@ package com.placement.notification.event;
 
 import com.placement.application.entity.Application;
 import com.placement.application.entity.ApplicationStatus;
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.company.entity.Company;
 import com.placement.interview.entity.Interview;
+import com.placement.interview.entity.InterviewFeedback;
 import com.placement.notification.entity.NotificationType;
 import com.placement.offer.entity.Offer;
 import com.placement.placement.entity.PlacementDrive;
+import com.placement.placement.service.DriveEligibilityCalculator;
 import lombok.Getter;
 
 import java.nio.charset.StandardCharsets;
@@ -15,13 +18,16 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
- * Immutable domain event carrying safe notification payloads across Application, Interview,
- * and Offer lifecycle transitions so persistence and email delivery execute strictly after commit.
+ * Immutable domain event carrying safe notification payloads across Placement Drive, Application,
+ * Interview, and Offer lifecycle transitions so persistence and email delivery execute strictly after commit.
  */
 @Getter
 public class PlacementNotificationEvent {
@@ -30,13 +36,161 @@ public class PlacementNotificationEvent {
 
     private final List<NotificationDeliveryItem> items;
     private final NotificationDeliveryItem adminTemplate;
+    private final Set<DepartmentBranch> adminBranches;
 
     private PlacementNotificationEvent(
             List<NotificationDeliveryItem> items,
             NotificationDeliveryItem adminTemplate
     ) {
-        this.items = List.copyOf(items);
+        this(items, adminTemplate, Set.of());
+    }
+
+    private PlacementNotificationEvent(
+            List<NotificationDeliveryItem> items,
+            NotificationDeliveryItem adminTemplate,
+            Set<DepartmentBranch> adminBranches
+    ) {
+        this.items = items == null ? List.of() : List.copyOf(items);
         this.adminTemplate = adminTemplate;
+        this.adminBranches = adminBranches == null ? Set.of() : Set.copyOf(adminBranches);
+    }
+
+    public static PlacementNotificationEvent driveOpened(
+            PlacementDrive drive,
+            Collection<User> eligibleStudentUsers
+    ) {
+        Long driveId = drive.getId();
+        Company company = drive.getCompany();
+        User companyUser = company != null ? company.getUser() : null;
+        String jobTitle = safeJobTitle(drive);
+        String companyName = safeCompanyName(company);
+        Set<DepartmentBranch> eligibleBranches = resolveDriveBranches(drive);
+        String eventKey = "DRIVE:" + driveId + ":OPENED";
+        String studentActionUrl = driveId != null ? "/student/drives/" + driveId : "/student/drives";
+
+        List<NotificationDeliveryItem> items = new ArrayList<>();
+        addRecipientItem(
+                items,
+                companyUser,
+                NotificationType.PLACEMENT_ANNOUNCEMENT,
+                "Placement Drive Opened",
+                "Your placement drive for " + jobTitle + " is now open for applications.",
+                "DRIVE",
+                driveId,
+                "/company/dashboard",
+                eventKey
+        );
+
+        if (eligibleStudentUsers != null) {
+            Set<Long> addedStudentIds = new LinkedHashSet<>();
+            for (User studentUser : eligibleStudentUsers) {
+                if (studentUser == null || studentUser.getId() == null || !addedStudentIds.add(studentUser.getId())) {
+                    continue;
+                }
+                addRecipientItem(
+                        items,
+                        studentUser,
+                        NotificationType.PLACEMENT_ANNOUNCEMENT,
+                        "New Placement Drive Open",
+                        companyName + " is hiring for " + jobTitle + ". Review eligibility and apply before the deadline.",
+                        "DRIVE",
+                        driveId,
+                        studentActionUrl,
+                        eventKey
+                );
+            }
+        }
+
+        NotificationDeliveryItem adminTemplate = new NotificationDeliveryItem(
+                null,
+                null,
+                null,
+                NotificationType.PLACEMENT_ANNOUNCEMENT,
+                "Placement Drive Opened",
+                companyName + " opened a placement drive for " + jobTitle + ".",
+                "DRIVE",
+                driveId,
+                "/admin/drives",
+                eventKey
+        );
+
+        return new PlacementNotificationEvent(items, adminTemplate, eligibleBranches);
+    }
+
+    public static PlacementNotificationEvent driveClosed(PlacementDrive drive) {
+        Long driveId = drive.getId();
+        Company company = drive.getCompany();
+        User companyUser = company != null ? company.getUser() : null;
+        String jobTitle = safeJobTitle(drive);
+        String companyName = safeCompanyName(company);
+        Set<DepartmentBranch> eligibleBranches = resolveDriveBranches(drive);
+        String eventKey = "DRIVE:" + driveId + ":CLOSED";
+
+        List<NotificationDeliveryItem> items = new ArrayList<>();
+        addRecipientItem(
+                items,
+                companyUser,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Placement Drive Closed",
+                "Your placement drive for " + jobTitle + " has been closed to new applications.",
+                "DRIVE",
+                driveId,
+                "/company/dashboard",
+                eventKey
+        );
+
+        NotificationDeliveryItem adminTemplate = new NotificationDeliveryItem(
+                null,
+                null,
+                null,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Placement Drive Closed",
+                companyName + "'s placement drive for " + jobTitle + " has closed.",
+                "DRIVE",
+                driveId,
+                "/admin/drives",
+                eventKey
+        );
+
+        return new PlacementNotificationEvent(items, adminTemplate, eligibleBranches);
+    }
+
+    public static PlacementNotificationEvent driveCancelled(PlacementDrive drive) {
+        Long driveId = drive.getId();
+        Company company = drive.getCompany();
+        User companyUser = company != null ? company.getUser() : null;
+        String jobTitle = safeJobTitle(drive);
+        String companyName = safeCompanyName(company);
+        Set<DepartmentBranch> eligibleBranches = resolveDriveBranches(drive);
+        String eventKey = "DRIVE:" + driveId + ":CANCELLED";
+
+        List<NotificationDeliveryItem> items = new ArrayList<>();
+        addRecipientItem(
+                items,
+                companyUser,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Placement Drive Cancelled",
+                "Your placement drive for " + jobTitle + " has been cancelled.",
+                "DRIVE",
+                driveId,
+                "/company/dashboard",
+                eventKey
+        );
+
+        NotificationDeliveryItem adminTemplate = new NotificationDeliveryItem(
+                null,
+                null,
+                null,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Placement Drive Cancelled",
+                companyName + "'s placement drive for " + jobTitle + " has been cancelled.",
+                "DRIVE",
+                driveId,
+                "/admin/drives",
+                eventKey
+        );
+
+        return new PlacementNotificationEvent(items, adminTemplate, eligibleBranches);
     }
 
     public static PlacementNotificationEvent applicationSubmitted(Application application) {
@@ -60,7 +214,7 @@ public class PlacementNotificationEvent {
                 "Your application for " + jobTitle + " at " + companyName + " has been submitted.",
                 "APPLICATION",
                 appId,
-                "/student/applications/" + appId,
+                "/student/applications",
                 eventKey
         );
         addRecipientItem(
@@ -71,7 +225,7 @@ public class PlacementNotificationEvent {
                 studentName + " applied for " + jobTitle + ".",
                 "APPLICATION",
                 appId,
-                driveId != null ? "/company/applications?driveId=" + driveId : "/company/applications",
+                companyApplicantsUrl(driveId),
                 eventKey
         );
 
@@ -84,10 +238,10 @@ public class PlacementNotificationEvent {
                 studentName + " applied for " + jobTitle + " at " + companyName + ".",
                 "APPLICATION",
                 appId,
-                "/admin/applications/" + appId,
+                "/admin/applications",
                 eventKey
         );
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent applicationStatusChanged(
@@ -100,6 +254,7 @@ public class PlacementNotificationEvent {
             case REJECTED -> NotificationType.APPLICATION_REJECTED;
             case SELECTED -> NotificationType.APPLICATION_SELECTED;
             case WITHDRAWN -> NotificationType.APPLICATION_WITHDRAWN;
+            case CANCELLED -> NotificationType.SYSTEM_NOTIFICATION;
             case APPLIED -> NotificationType.APPLICATION_SUBMITTED;
         };
 
@@ -107,6 +262,8 @@ public class PlacementNotificationEvent {
         PlacementDrive drive = application.getDrive();
         Company company = drive != null ? drive.getCompany() : null;
         User studentUser = application.getStudent() != null ? application.getStudent().getUser() : null;
+        User companyUser = company != null ? company.getUser() : null;
+        Long driveId = drive != null ? drive.getId() : null;
         String jobTitle = safeJobTitle(drive);
         String companyName = safeCompanyName(company);
         String studentName = safeUserName(studentUser, "Student");
@@ -114,6 +271,10 @@ public class PlacementNotificationEvent {
 
         String title;
         String studentMessage;
+        String companyTitle = null;
+        String companyMessage = null;
+        String adminTitle = null;
+        String adminMessage = null;
         switch (newStatus) {
             case UNDER_REVIEW -> {
                 title = "Application Under Review";
@@ -122,18 +283,45 @@ public class PlacementNotificationEvent {
             case SHORTLISTED -> {
                 title = "Application Shortlisted";
                 studentMessage = "Good news! You have been shortlisted for " + jobTitle + " at " + companyName + ".";
+                companyTitle = "Application Shortlisted";
+                companyMessage = studentName + " was shortlisted for " + jobTitle + ".";
+                adminTitle = "Candidate Shortlisted";
+                adminMessage = studentName + " was shortlisted for " + jobTitle + " at " + companyName + ".";
             }
             case SELECTED -> {
                 title = "Application Selected";
                 studentMessage = "Congratulations! You have been selected for " + jobTitle + " at " + companyName + ".";
+                companyTitle = "Candidate Selected";
+                companyMessage = studentName + " was selected for " + jobTitle + ".";
+                adminTitle = "Candidate Selected";
+                adminMessage = studentName + " was selected for " + jobTitle + " at " + companyName + ".";
             }
             case REJECTED -> {
                 title = "Application Status Update";
                 studentMessage = "Your application for " + jobTitle + " at " + companyName + " was not moved forward.";
+                companyTitle = "Application Rejected";
+                companyMessage = studentName + "'s application for " + jobTitle + " was marked rejected.";
+                adminTitle = "Application Rejected";
+                adminMessage = studentName + "'s application for " + jobTitle + " at " + companyName + " was marked rejected.";
             }
             case WITHDRAWN -> {
                 title = "Application Withdrawn";
                 studentMessage = "Your application for " + jobTitle + " at " + companyName + " has been withdrawn.";
+                companyTitle = "Application Withdrawn";
+                companyMessage = studentName + " withdrew their application for " + jobTitle + ".";
+                adminTitle = "Application Withdrawn";
+                adminMessage = studentName + " withdrew their application for " + jobTitle + " at " + companyName + ".";
+            }
+            case CANCELLED -> {
+                title = "Application Cancelled";
+                studentMessage = "Your application for " + jobTitle + " at " + companyName
+                        + " was cancelled because the placement drive was cancelled.";
+                companyTitle = "Application Cancelled";
+                companyMessage = studentName + "'s application for " + jobTitle
+                        + " was cancelled because the placement drive was cancelled.";
+                adminTitle = "Application Cancelled";
+                adminMessage = studentName + "'s application for " + jobTitle + " at " + companyName
+                        + " was cancelled due to drive cancellation.";
             }
             default -> {
                 title = "Application Status Update";
@@ -150,26 +338,39 @@ public class PlacementNotificationEvent {
                 studentMessage,
                 "APPLICATION",
                 appId,
-                "/student/applications/" + appId,
+                "/student/applications",
                 eventKey
         );
+        if (companyTitle != null && companyMessage != null) {
+            addRecipientItem(
+                    items,
+                    companyUser,
+                    type,
+                    companyTitle,
+                    companyMessage,
+                    "APPLICATION",
+                    appId,
+                    companyApplicantsUrl(driveId),
+                    eventKey
+            );
+        }
 
-        NotificationDeliveryItem adminTemplate = newStatus == ApplicationStatus.SELECTED
+        NotificationDeliveryItem adminTemplate = (adminTitle != null && adminMessage != null)
                 ? new NotificationDeliveryItem(
                 null,
                 null,
                 null,
-                NotificationType.APPLICATION_SELECTED,
-                "Candidate Selected",
-                studentName + " was selected for " + jobTitle + " at " + companyName + ".",
+                type,
+                adminTitle,
+                adminMessage,
                 "APPLICATION",
                 appId,
-                "/admin/applications/" + appId,
+                "/admin/applications",
                 eventKey
         )
                 : null;
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent applicationWithdrawn(Application application) {
@@ -193,7 +394,7 @@ public class PlacementNotificationEvent {
                 "You withdrew your application for " + jobTitle + " at " + companyName + ".",
                 "APPLICATION",
                 appId,
-                "/student/applications/" + appId,
+                "/student/applications",
                 eventKey
         );
         addRecipientItem(
@@ -204,7 +405,7 @@ public class PlacementNotificationEvent {
                 studentName + " withdrew their application for " + jobTitle + ".",
                 "APPLICATION",
                 appId,
-                driveId != null ? "/company/applications?driveId=" + driveId : "/company/applications",
+                companyApplicantsUrl(driveId),
                 eventKey
         );
 
@@ -217,11 +418,11 @@ public class PlacementNotificationEvent {
                 studentName + " withdrew their application for " + jobTitle + " at " + companyName + ".",
                 "APPLICATION",
                 appId,
-                "/admin/applications/" + appId,
+                "/admin/applications",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent interviewScheduled(Interview interview) {
@@ -272,7 +473,7 @@ public class PlacementNotificationEvent {
                 "Your " + roundName + " interview for " + jobTitle + " at " + companyName + " has been cancelled.",
                 "INTERVIEW",
                 interviewId,
-                "/student/interviews/" + interviewId,
+                "/student/interviews",
                 eventKey
         );
         addRecipientItem(
@@ -283,7 +484,7 @@ public class PlacementNotificationEvent {
                 roundName + " interview for " + studentName + " (" + jobTitle + ") has been cancelled.",
                 "INTERVIEW",
                 interviewId,
-                "/company/interviews/" + interviewId,
+                "/company/interviews",
                 eventKey
         );
 
@@ -296,11 +497,11 @@ public class PlacementNotificationEvent {
                 roundName + " interview for " + studentName + " at " + companyName + " was cancelled.",
                 "INTERVIEW",
                 interviewId,
-                "/admin/interviews/" + interviewId,
+                "/admin/interviews",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent interviewCompleted(Interview interview) {
@@ -325,7 +526,7 @@ public class PlacementNotificationEvent {
                 "Your " + roundName + " interview for " + jobTitle + " at " + companyName + " has been marked completed.",
                 "INTERVIEW",
                 interviewId,
-                "/student/interviews/" + interviewId,
+                "/student/interviews",
                 eventKey
         );
         addRecipientItem(
@@ -336,7 +537,7 @@ public class PlacementNotificationEvent {
                 roundName + " interview for " + studentName + " (" + jobTitle + ") is marked completed.",
                 "INTERVIEW",
                 interviewId,
-                "/company/interviews/" + interviewId,
+                "/company/interviews",
                 eventKey
         );
 
@@ -349,11 +550,137 @@ public class PlacementNotificationEvent {
                 roundName + " interview for " + studentName + " at " + companyName + " was completed.",
                 "INTERVIEW",
                 interviewId,
-                "/admin/interviews/" + interviewId,
+                "/admin/interviews",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
+    }
+
+    public static PlacementNotificationEvent interviewNoShow(Interview interview) {
+        Application application = interview.getApplication();
+        PlacementDrive drive = application != null ? application.getDrive() : null;
+        Company company = drive != null ? drive.getCompany() : null;
+        User studentUser = application != null && application.getStudent() != null ? application.getStudent().getUser() : null;
+        User companyUser = company != null ? company.getUser() : null;
+        Long interviewId = interview.getId();
+        String roundName = safeRoundName(interview);
+        String jobTitle = safeJobTitle(drive);
+        String companyName = safeCompanyName(company);
+        String studentName = safeUserName(studentUser, "Candidate");
+        String eventKey = "INT:" + interviewId + ":NO_SHOW";
+
+        List<NotificationDeliveryItem> items = new ArrayList<>();
+        addRecipientItem(
+                items,
+                studentUser,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Interview Status Updated",
+                "Your " + roundName + " interview for " + jobTitle + " at " + companyName
+                        + " was marked as no-show. Please contact the placement office if needed.",
+                "INTERVIEW",
+                interviewId,
+                "/student/interviews",
+                eventKey
+        );
+        addRecipientItem(
+                items,
+                companyUser,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Candidate Marked No-Show",
+                studentName + " was marked as no-show for the " + roundName + " interview (" + jobTitle + ").",
+                "INTERVIEW",
+                interviewId,
+                "/company/interviews",
+                eventKey
+        );
+
+        NotificationDeliveryItem adminTemplate = new NotificationDeliveryItem(
+                null,
+                null,
+                null,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Candidate Marked No-Show",
+                studentName + " was marked as no-show for the " + roundName + " interview at " + companyName
+                        + " (" + jobTitle + ").",
+                "INTERVIEW",
+                interviewId,
+                "/admin/interviews",
+                eventKey
+        );
+
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
+    }
+
+    public static PlacementNotificationEvent interviewOutcomeUpdated(Interview interview) {
+        Application application = interview.getApplication();
+        PlacementDrive drive = application != null ? application.getDrive() : null;
+        Company company = drive != null ? drive.getCompany() : null;
+        User studentUser = application != null && application.getStudent() != null ? application.getStudent().getUser() : null;
+        User companyUser = company != null ? company.getUser() : null;
+        Long interviewId = interview.getId();
+        String roundName = safeRoundName(interview);
+        String jobTitle = safeJobTitle(drive);
+        String companyName = safeCompanyName(company);
+        String studentName = safeUserName(studentUser, "Candidate");
+        InterviewFeedback feedback = interview.getFeedback();
+        // Hash content fields only so identical retries remain idempotent without exposing confidential feedback data.
+        String normalizedScore = feedback != null && feedback.getOverallScore() != null
+                ? feedback.getOverallScore().stripTrailingZeros().toPlainString()
+                : "";
+        String fingerprint = feedback == null ? "EMPTY" : shortHash(
+                Objects.toString(feedback.getRecommendation(), ""),
+                normalizedScore,
+                Objects.toString(feedback.getTechnicalRating(), ""),
+                Objects.toString(feedback.getCommunicationRating(), ""),
+                Objects.toString(feedback.getProblemSolvingRating(), ""),
+                normalizeFeedbackText(feedback.getStrengths()),
+                normalizeFeedbackText(feedback.getAreasOfImprovement()),
+                normalizeFeedbackText(feedback.getInterviewRemarks())
+        );
+        String eventKey = "INT:" + interviewId + ":OUTCOME:" + fingerprint;
+
+        List<NotificationDeliveryItem> items = new ArrayList<>();
+        addRecipientItem(
+                items,
+                studentUser,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Interview Outcome Updated",
+                "The evaluation for your " + roundName + " interview for " + jobTitle + " at " + companyName
+                        + " has been recorded.",
+                "INTERVIEW",
+                interviewId,
+                "/student/interviews",
+                eventKey
+        );
+        addRecipientItem(
+                items,
+                companyUser,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Interview Feedback Recorded",
+                "Evaluation feedback has been recorded for " + studentName + "'s " + roundName
+                        + " interview (" + jobTitle + ").",
+                "INTERVIEW",
+                interviewId,
+                "/company/interviews",
+                eventKey
+        );
+
+        NotificationDeliveryItem adminTemplate = new NotificationDeliveryItem(
+                null,
+                null,
+                null,
+                NotificationType.SYSTEM_NOTIFICATION,
+                "Interview Outcome Updated",
+                "Evaluation feedback was recorded for " + studentName + "'s " + roundName
+                        + " interview at " + companyName + " (" + jobTitle + ").",
+                "INTERVIEW",
+                interviewId,
+                "/admin/interviews",
+                eventKey
+        );
+
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent offerReleased(Offer offer) {
@@ -380,7 +707,7 @@ public class PlacementNotificationEvent {
                 companyName + " has released an offer for " + jobTitle + " (CTC: " + offer.getCtcLpa() + " LPA). Respond before " + expiryText + ".",
                 "OFFER",
                 offerId,
-                "/student/offers/" + offerId,
+                "/student/offers",
                 eventKey
         );
         addRecipientItem(
@@ -391,7 +718,7 @@ public class PlacementNotificationEvent {
                 "Offer for " + jobTitle + " to " + studentName + " has been released.",
                 "OFFER",
                 offerId,
-                "/company/offers/" + offerId,
+                "/company/offers",
                 eventKey
         );
 
@@ -404,11 +731,11 @@ public class PlacementNotificationEvent {
                 companyName + " released an offer for " + jobTitle + " to " + studentName + ".",
                 "OFFER",
                 offerId,
-                "/admin/offers/" + offerId,
+                "/admin/offers",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent offerAccepted(Offer offer) {
@@ -432,7 +759,7 @@ public class PlacementNotificationEvent {
                 "You accepted the offer for " + jobTitle + " at " + companyName + ".",
                 "OFFER",
                 offerId,
-                "/student/offers/" + offerId,
+                "/student/offers",
                 eventKey
         );
         addRecipientItem(
@@ -443,7 +770,7 @@ public class PlacementNotificationEvent {
                 studentName + " accepted the offer for " + jobTitle + ".",
                 "OFFER",
                 offerId,
-                "/company/offers/" + offerId,
+                "/company/offers",
                 eventKey
         );
 
@@ -456,11 +783,11 @@ public class PlacementNotificationEvent {
                 studentName + " accepted the offer for " + jobTitle + " at " + companyName + ".",
                 "OFFER",
                 offerId,
-                "/admin/offers/" + offerId,
+                "/admin/offers",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent offerRejected(Offer offer) {
@@ -484,7 +811,7 @@ public class PlacementNotificationEvent {
                 "You declined the offer for " + jobTitle + " at " + companyName + ".",
                 "OFFER",
                 offerId,
-                "/student/offers/" + offerId,
+                "/student/offers",
                 eventKey
         );
         addRecipientItem(
@@ -495,7 +822,7 @@ public class PlacementNotificationEvent {
                 studentName + " declined the offer for " + jobTitle + ".",
                 "OFFER",
                 offerId,
-                "/company/offers/" + offerId,
+                "/company/offers",
                 eventKey
         );
 
@@ -508,11 +835,11 @@ public class PlacementNotificationEvent {
                 studentName + " declined the offer for " + jobTitle + " at " + companyName + ".",
                 "OFFER",
                 offerId,
-                "/admin/offers/" + offerId,
+                "/admin/offers",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent offerWithdrawn(Offer offer, boolean notifyStudent) {
@@ -537,7 +864,7 @@ public class PlacementNotificationEvent {
                     "The offer for " + jobTitle + " at " + companyName + " has been withdrawn.",
                     "OFFER",
                     offerId,
-                    "/student/offers/" + offerId,
+                    "/student/offers",
                     eventKey
             );
         }
@@ -549,7 +876,7 @@ public class PlacementNotificationEvent {
                 "Offer for " + jobTitle + " to " + studentName + " has been withdrawn.",
                 "OFFER",
                 offerId,
-                "/company/offers/" + offerId,
+                "/company/offers",
                 eventKey
         );
 
@@ -562,11 +889,11 @@ public class PlacementNotificationEvent {
                 "Offer for " + jobTitle + " to " + studentName + " at " + companyName + " was withdrawn.",
                 "OFFER",
                 offerId,
-                "/admin/offers/" + offerId,
+                "/admin/offers",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     public static PlacementNotificationEvent offerExpired(Offer offer) {
@@ -590,7 +917,7 @@ public class PlacementNotificationEvent {
                 "Your offer for " + jobTitle + " at " + companyName + " has expired.",
                 "OFFER",
                 offerId,
-                "/student/offers/" + offerId,
+                "/student/offers",
                 eventKey
         );
         addRecipientItem(
@@ -601,7 +928,7 @@ public class PlacementNotificationEvent {
                 "The offer for " + jobTitle + " to " + studentName + " has expired.",
                 "OFFER",
                 offerId,
-                "/company/offers/" + offerId,
+                "/company/offers",
                 eventKey
         );
 
@@ -614,11 +941,11 @@ public class PlacementNotificationEvent {
                 "Offer for " + jobTitle + " to " + studentName + " at " + companyName + " expired.",
                 "OFFER",
                 offerId,
-                "/admin/offers/" + offerId,
+                "/admin/offers",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
     }
 
     private static PlacementNotificationEvent buildInterviewEvent(
@@ -653,7 +980,7 @@ public class PlacementNotificationEvent {
                         + " is " + verb + " " + scheduledStr + " (" + modeStr + ").",
                 "INTERVIEW",
                 interviewId,
-                "/student/interviews/" + interviewId,
+                "/student/interviews",
                 eventKey
         );
         addRecipientItem(
@@ -665,7 +992,7 @@ public class PlacementNotificationEvent {
                         + ") is " + verb + " " + scheduledStr + " (" + modeStr + ").",
                 "INTERVIEW",
                 interviewId,
-                "/company/interviews/" + interviewId,
+                "/company/interviews",
                 eventKey
         );
 
@@ -679,11 +1006,38 @@ public class PlacementNotificationEvent {
                         + " (" + jobTitle + ") is " + verb + " " + scheduledStr + ".",
                 "INTERVIEW",
                 interviewId,
-                "/admin/interviews/" + interviewId,
+                "/admin/interviews",
                 eventKey
         );
 
-        return new PlacementNotificationEvent(items, adminTemplate);
+        return new PlacementNotificationEvent(items, adminTemplate, resolveStudentBranches(application));
+    }
+
+    private static Set<DepartmentBranch> resolveStudentBranches(Application application) {
+        if (application == null || application.getStudent() == null) {
+            return Set.of();
+        }
+        DepartmentBranch branch = DriveEligibilityCalculator.resolveAuthoritativeStudentBranch(application.getStudent());
+        return branch != null ? Set.of(branch) : Set.of();
+    }
+
+    private static Set<DepartmentBranch> resolveDriveBranches(PlacementDrive drive) {
+        if (drive == null) {
+            return Set.of();
+        }
+        Collection<String> rawBranches = drive.getEligibleBranches();
+        if (rawBranches == null || rawBranches.isEmpty()) {
+            return Set.of();
+        }
+        Set<DepartmentBranch> parsed = new LinkedHashSet<>();
+        for (String raw : rawBranches) {
+            DepartmentBranch.fromCode(raw).ifPresent(parsed::add);
+        }
+        return parsed;
+    }
+
+    private static String companyApplicantsUrl(Long driveId) {
+        return driveId != null ? "/company/applicants?driveId=" + driveId : "/company/applicants";
     }
 
     private static void addRecipientItem(
@@ -728,6 +1082,13 @@ public class PlacementNotificationEvent {
 
     private static String safeRoundName(Interview interview) {
         return interview.getRoundName() != null ? interview.getRoundName() : "Interview";
+    }
+
+    private static String normalizeFeedbackText(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.trim().replaceAll("\\s+", " ");
     }
 
     private static String shortHash(String... parts) {

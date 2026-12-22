@@ -1,4 +1,5 @@
 import { isAdminRole } from '../../utils/roleRoutes.js';
+import { getSafeExternalUrl, isSafeInternalPath } from '../../utils/urlUtils.js';
 
 export const NOTIFICATION_TYPE_OPTIONS = [
   { value: '', label: 'All Types' },
@@ -53,6 +54,75 @@ export function formatRelativeTime(isoValue) {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(parsed);
+}
+
+const LEGACY_INTERNAL_PATH_RULES = [
+  { pattern: /^\/student\/applications\/\d+\/?$/, target: '/student/applications' },
+  { pattern: /^\/admin\/applications\/\d+\/?$/, target: '/admin/applications' },
+  {
+    pattern: /^\/company\/applications(\?.*)?$/,
+    replacePrefix: ['/company/applications', '/company/applicants'],
+  },
+  { pattern: /^\/student\/interviews\/\d+\/?$/, target: '/student/interviews' },
+  { pattern: /^\/company\/interviews\/\d+\/?$/, target: '/company/interviews' },
+  { pattern: /^\/admin\/interviews\/\d+\/?$/, target: '/admin/interviews' },
+  { pattern: /^\/student\/offers\/\d+\/?$/, target: '/student/offers' },
+  { pattern: /^\/company\/offers\/\d+\/?$/, target: '/company/offers' },
+  { pattern: /^\/admin\/offers\/\d+\/?$/, target: '/admin/offers' },
+];
+
+function isInternalPathAllowedForRole(path, role) {
+  if (!role) return true;
+  if (role === 'STUDENT') {
+    return path === '/student' || path.startsWith('/student/');
+  }
+  if (role === 'COMPANY') {
+    return path === '/company' || path.startsWith('/company/');
+  }
+  if (role === 'BRANCH_ADMIN') {
+    if (
+      path.startsWith('/admin/branch-admins') ||
+      path.startsWith('/admin/companies')
+    ) {
+      return false;
+    }
+    return path === '/admin' || path.startsWith('/admin/');
+  }
+  if (role === 'SUPER_ADMIN') {
+    return path === '/admin' || path.startsWith('/admin/');
+  }
+  return false;
+}
+
+export function resolveNotificationAction(actionUrl, role = '') {
+  const externalUrl = getSafeExternalUrl(actionUrl);
+  if (externalUrl) {
+    return { externalUrl, internalPath: null };
+  }
+  if (!isSafeInternalPath(actionUrl)) {
+    return { externalUrl: null, internalPath: null };
+  }
+  const trimmed = actionUrl.trim();
+  const parsed = new URL(trimmed, 'http://localhost');
+  const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  let resolved = normalized;
+  for (const rule of LEGACY_INTERNAL_PATH_RULES) {
+    if (rule.pattern.test(normalized)) {
+      if (rule.target) {
+        resolved = rule.target;
+        break;
+      }
+      if (rule.replacePrefix) {
+        const [from, to] = rule.replacePrefix;
+        resolved = `${to}${normalized.slice(from.length)}`;
+        break;
+      }
+    }
+  }
+  if (!isInternalPathAllowedForRole(resolved, role)) {
+    return { externalUrl: null, internalPath: null };
+  }
+  return { externalUrl: null, internalPath: resolved };
 }
 
 export function getNotificationCenterPath(role) {

@@ -204,7 +204,8 @@ class CompanyGuardedDeletionIntegrationTest {
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(disabledLogin)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid email or password"));
 
         mockMvc.perform(get("/api/v1/companies/unprofiled-users")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))

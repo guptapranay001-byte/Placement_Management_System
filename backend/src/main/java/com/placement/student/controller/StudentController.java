@@ -8,6 +8,8 @@ import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.VerificationStatus;
 import com.placement.student.service.StudentService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
@@ -35,6 +37,7 @@ import java.math.BigDecimal;
 @RestController
 @RequestMapping("/api/v1/students")
 @RequiredArgsConstructor
+@SecurityRequirement(name = "bearerAuth")
 @Tag(name = "Students", description = "Student profile creation, updates, completion tracking, and admin management")
 public class StudentController {
 
@@ -43,6 +46,13 @@ public class StudentController {
     @PostMapping("/me")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Create the authenticated student's profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "Student profile created successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Student access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Student profile or enrollment number already exists")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> createOwnProfile(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody StudentProfileRequest request
@@ -55,6 +65,12 @@ public class StudentController {
     @GetMapping("/me")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Retrieve the authenticated student's profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student profile fetched"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Student access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> getOwnProfile(
             @AuthenticationPrincipal UserPrincipal principal
     ) {
@@ -65,6 +81,14 @@ public class StudentController {
     @PutMapping("/me")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Update the authenticated student's profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student profile updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Student access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Enrollment number conflict")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> updateOwnProfile(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody StudentProfileRequest request
@@ -76,6 +100,13 @@ public class StudentController {
     @PatchMapping("/me/skills")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Update the authenticated student's skills")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student skills updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Student access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> updateOwnSkills(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody UpdateSkillsRequest request
@@ -87,6 +118,13 @@ public class StudentController {
     @PatchMapping("/me/certifications")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Update the authenticated student's certifications")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student certifications updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed or invalid certification URL"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Student access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> updateOwnCertifications(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody UpdateCertificationsRequest request
@@ -98,6 +136,12 @@ public class StudentController {
     @GetMapping("/me/completion")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Retrieve profile completion breakdown for the authenticated student")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Profile completion calculated"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Student access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<ProfileCompletionResponse>> getOwnCompletion(
             @AuthenticationPrincipal UserPrincipal principal
     ) {
@@ -108,6 +152,14 @@ public class StudentController {
     @PostMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: create a student profile linked to an existing STUDENT user")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "Student record created successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or student outside branch scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Target student user not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Student profile or enrollment number already exists")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> createStudentByAdmin(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody AdminCreateStudentRequest request
@@ -120,6 +172,12 @@ public class StudentController {
     @GetMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: list and filter student records with pagination")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Students fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid filter or sort parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or unauthorized branch access")
+    })
     public ResponseEntity<ApiResponse<PagedResponse<StudentSummaryResponse>>> listStudents(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String branch,
@@ -158,6 +216,12 @@ public class StudentController {
     @GetMapping("/unprofiled-users")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: list registered STUDENT users who do not yet have a student profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Unprofiled student users fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid filter or sort parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or unauthorized branch access")
+    })
     public ResponseEntity<ApiResponse<PagedResponse<UnprofiledStudentUserResponse>>> listUnprofiledStudentUsers(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String branch,
@@ -177,6 +241,12 @@ public class StudentController {
     @GetMapping("/{studentId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: fetch full student profile by student ID")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student record fetched"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or student outside branch scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> getStudentById(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long studentId
@@ -188,6 +258,14 @@ public class StudentController {
     @PutMapping("/{studentId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: update a student's profile and academic records")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student record updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or student outside branch scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Enrollment number conflict")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> updateStudentByAdmin(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long studentId,
@@ -200,6 +278,13 @@ public class StudentController {
     @PatchMapping("/{studentId}/verification")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: verify or reject a student profile")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student verification status updated"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or student outside branch scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> updateVerificationStatus(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long studentId,
@@ -214,6 +299,13 @@ public class StudentController {
     @PatchMapping("/{studentId}/placement-status")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'BRANCH_ADMIN')")
     @Operation(summary = "Admin: update a student's placement status")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student placement status updated"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Admin access required or student outside branch scope"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found")
+    })
     public ResponseEntity<ApiResponse<StudentProfileResponse>> updatePlacementStatus(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long studentId,
@@ -228,6 +320,13 @@ public class StudentController {
     @DeleteMapping("/{studentId}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Admin: delete a student profile record")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Student profile deleted successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Student profile not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Student has existing application history")
+    })
     public ResponseEntity<ApiResponse<Void>> deleteStudent(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long studentId

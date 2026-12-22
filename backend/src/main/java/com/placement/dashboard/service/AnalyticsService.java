@@ -9,6 +9,8 @@ import com.placement.dashboard.dto.PlacementAnalyticsResponse.GraduationYearPlac
 import com.placement.dashboard.dto.RecruitmentTrendsResponse.MonthlyRecruitmentTrend;
 import com.placement.dashboard.repository.AnalyticsQueryRepository;
 import com.placement.dashboard.repository.AnalyticsQueryRepository.*;
+import com.placement.security.AdminScope;
+import com.placement.security.BranchAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -32,10 +34,12 @@ public class AnalyticsService {
     private static final int MAX_GRADUATION_YEAR = 2100;
 
     private final AnalyticsQueryRepository analyticsQueryRepository;
+    private final BranchAccessService branchAccessService;
 
     @Transactional(readOnly = true)
-    public PlacementAnalyticsResponse getPlacementAnalytics(AnalyticsFilter rawFilter) {
-        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+    public PlacementAnalyticsResponse getPlacementAnalytics(Long actingUserId, AnalyticsFilter rawFilter) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        AnalyticsFilter filter = validateAndNormalizeFilter(scope, rawFilter);
 
         List<GroupedPlacementRow<String>> branchRows = analyticsQueryRepository.fetchPlacementGroupedByBranch(filter);
         long totalRegistered = 0L;
@@ -98,9 +102,16 @@ public class AnalyticsService {
     }
 
     @Transactional(readOnly = true)
-    public PagedResponse<CompanyAnalyticsResponse> getCompanyAnalytics(AnalyticsFilter rawFilter, Pageable pageable) {
-        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
-        Page<CompanyHeaderRow> companiesPage = analyticsQueryRepository.fetchFilteredCompanyPage(filter, pageable);
+    public PagedResponse<CompanyAnalyticsResponse> getCompanyAnalytics(
+            Long actingUserId,
+            AnalyticsFilter rawFilter,
+            Pageable pageable
+    ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        AnalyticsFilter filter = validateAndNormalizeFilter(scope, rawFilter);
+        Page<CompanyHeaderRow> companiesPage = analyticsQueryRepository.fetchFilteredCompanyPage(
+                filter, pageable, scope.isBranchAdmin()
+        );
 
         if (companiesPage.isEmpty()) {
             return PagedResponse.from(new PageImpl<>(List.of(), pageable, companiesPage.getTotalElements()));
@@ -147,8 +158,9 @@ public class AnalyticsService {
     }
 
     @Transactional(readOnly = true)
-    public PackageAnalyticsResponse getPackageAnalytics(AnalyticsFilter rawFilter) {
-        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+    public PackageAnalyticsResponse getPackageAnalytics(Long actingUserId, AnalyticsFilter rawFilter) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        AnalyticsFilter filter = validateAndNormalizeFilter(scope, rawFilter);
         List<StudentPackageAggregateRow> rows = analyticsQueryRepository.fetchFilteredStudentPackageAggregates(filter);
         List<BigDecimal> packagesAsc = new ArrayList<>(rows.size());
         long acceptedOffersCount = 0L;
@@ -173,8 +185,9 @@ public class AnalyticsService {
     }
 
     @Transactional(readOnly = true)
-    public RecruitmentTrendsResponse getRecruitmentTrends(AnalyticsFilter rawFilter) {
-        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+    public RecruitmentTrendsResponse getRecruitmentTrends(Long actingUserId, AnalyticsFilter rawFilter) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        AnalyticsFilter filter = validateAndNormalizeFilter(scope, rawFilter);
         Map<YearMonth, TrendAccumulator> byMonth = new TreeMap<>();
 
         for (MonthlyCountRow row : analyticsQueryRepository.fetchMonthlyApplications(filter)) {
@@ -220,8 +233,9 @@ public class AnalyticsService {
     }
 
     @Transactional(readOnly = true)
-    public ApplicationAnalyticsResponse getApplicationAnalytics(AnalyticsFilter rawFilter) {
-        AnalyticsFilter filter = validateAndNormalizeFilter(rawFilter);
+    public ApplicationAnalyticsResponse getApplicationAnalytics(Long actingUserId, AnalyticsFilter rawFilter) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        AnalyticsFilter filter = validateAndNormalizeFilter(scope, rawFilter);
         ApplicationTotals totals = analyticsQueryRepository.fetchFilteredApplicationTotals(filter);
 
         return ApplicationAnalyticsResponse.builder()
@@ -232,14 +246,16 @@ public class AnalyticsService {
                 .rejected(totals.rejected())
                 .selected(totals.selected())
                 .withdrawn(totals.withdrawn())
+                .cancelled(totals.cancelled())
                 .branchBreakdown(analyticsQueryRepository.fetchApplicationBreakdownByBranch(filter))
                 .companyBreakdown(analyticsQueryRepository.fetchApplicationBreakdownByCompany(filter))
                 .build();
     }
 
-    private AnalyticsFilter validateAndNormalizeFilter(AnalyticsFilter raw) {
+    private AnalyticsFilter validateAndNormalizeFilter(AdminScope scope, AnalyticsFilter raw) {
+        String normalizedBranch = branchAccessService.resolveBranchFilter(scope, raw != null ? raw.branch() : null);
         if (raw == null) {
-            return new AnalyticsFilter(null, null, null, null, null, null);
+            return new AnalyticsFilter(null, normalizedBranch, null, null, null, null);
         }
         if (raw.graduationYear() != null
                 && (raw.graduationYear() < MIN_GRADUATION_YEAR || raw.graduationYear() > MAX_GRADUATION_YEAR)) {
@@ -255,15 +271,6 @@ public class AnalyticsService {
         }
         if (raw.dateFrom() != null && raw.dateTo() != null && raw.dateFrom().isAfter(raw.dateTo())) {
             throw new BadRequestException("dateFrom cannot be after dateTo");
-        }
-        String normalizedBranch = null;
-        if (StringUtils.hasText(raw.branch())) {
-            DepartmentBranch parsedBranch = DepartmentBranch.fromCode(raw.branch())
-                    .orElseThrow(() -> new BadRequestException(
-                            "Invalid branch code '" + raw.branch().trim()
-                                    + "'. Supported branches: CSE, IT, CSAI, ME, CE, EE, AIDS, ECE"
-                    ));
-            normalizedBranch = parsedBranch.getCode();
         }
         return new AnalyticsFilter(
                 raw.graduationYear(),

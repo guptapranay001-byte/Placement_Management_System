@@ -15,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.lang.Nullable;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface PlacementDriveRepository extends JpaRepository<PlacementDrive, Long>, JpaSpecificationExecutor<PlacementDrive> {
@@ -31,6 +32,15 @@ public interface PlacementDriveRepository extends JpaRepository<PlacementDrive, 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select d from PlacementDrive d where d.id = :driveId")
     Optional<PlacementDrive> lockById(@Param("driveId") Long driveId);
+
+    @Query("""
+            select d.id
+              from PlacementDrive d
+             where d.status = com.placement.placement.entity.DriveStatus.OPEN
+               and d.applicationClosingDate < :now
+             order by d.id asc
+            """)
+    List<Long> findExpiredOpenDriveIds(@Param("now") LocalDateTime now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

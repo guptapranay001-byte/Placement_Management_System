@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { notificationService } from '../../services/notificationService';
 import { useNotifications } from '../../context/NotificationContext';
+import { useAuth } from '../../hooks/useAuth';
 import { parseApiError } from '../../utils/apiError';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import {
@@ -36,6 +37,7 @@ const INITIAL_FILTERS = {
 };
 
 export default function NotificationCenter() {
+  const { user } = useAuth();
   const notifContext = useNotifications();
   const skipSyncVersionRef = useRef(0);
 
@@ -547,6 +549,7 @@ export default function NotificationCenter() {
         error={detailError}
         notification={detailData}
         busyAction={busyAction}
+        userRole={user?.role || ''}
         onClose={() => {
           setDetailOpen(false);
           setSelectedId(null);

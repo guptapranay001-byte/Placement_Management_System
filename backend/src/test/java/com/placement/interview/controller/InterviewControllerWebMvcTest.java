@@ -73,6 +73,7 @@ class InterviewControllerWebMvcTest {
     @Test
     void adminEndpoints_allowAdminOnlyAndForbidStudentAndCompany() throws Exception {
         mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(2L, "branch.cse@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
         mockBearerAuth(20L, "hr@company.com", UserRole.COMPANY, "company-token");
 
@@ -80,13 +81,13 @@ class InterviewControllerWebMvcTest {
                 .id(10L)
                 .status(InterviewStatus.SCHEDULED)
                 .build();
-        when(interviewService.scheduleInterviewByAdmin(any())).thenReturn(response);
-        when(interviewService.listInterviewsForAdmin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        when(interviewService.scheduleInterviewByAdmin(any(), any())).thenReturn(response);
+        when(interviewService.listInterviewsForAdmin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of())));
-        when(interviewService.getInterviewForAdmin(10L)).thenReturn(response);
-        when(interviewService.updateInterviewByAdmin(eq(10L), any())).thenReturn(response);
-        when(interviewService.updateInterviewStatusByAdmin(eq(10L), any())).thenReturn(response);
-        when(interviewService.submitFeedbackByAdmin(eq(1L), eq(10L), any())).thenReturn(response);
+        when(interviewService.getInterviewForAdmin(any(), eq(10L))).thenReturn(response);
+        when(interviewService.updateInterviewByAdmin(any(), eq(10L), any())).thenReturn(response);
+        when(interviewService.updateInterviewStatusByAdmin(any(), eq(10L), any())).thenReturn(response);
+        when(interviewService.submitFeedbackByAdmin(any(), eq(10L), any())).thenReturn(response);
 
         ScheduleInterviewRequest scheduleReq = buildScheduleRequest();
 
@@ -127,6 +128,14 @@ class InterviewControllerWebMvcTest {
 
         mockMvc.perform(delete("/api/v1/interviews/10")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/v1/interviews/10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/interviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/v1/interviews")

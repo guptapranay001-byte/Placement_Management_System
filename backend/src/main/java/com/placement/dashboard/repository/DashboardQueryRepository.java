@@ -260,7 +260,8 @@ public class DashboardQueryRepository {
                             count(case when a.status = :shortlisted then 1 end),
                             count(case when a.status = :rejected then 1 end),
                             count(case when a.status = :selected then 1 end),
-                            count(case when a.status = :withdrawn then 1 end)
+                            count(case when a.status = :withdrawn then 1 end),
+                            count(case when a.status = :cancelled then 1 end)
                         from Application a
                         """, Tuple.class)
                 .setParameter("applied", ApplicationStatus.APPLIED)
@@ -269,6 +270,7 @@ public class DashboardQueryRepository {
                 .setParameter("rejected", ApplicationStatus.REJECTED)
                 .setParameter("selected", ApplicationStatus.SELECTED)
                 .setParameter("withdrawn", ApplicationStatus.WITHDRAWN)
+                .setParameter("cancelled", ApplicationStatus.CANCELLED)
                 .getSingleResult();
 
         return ApplicationStatistics.builder()
@@ -279,6 +281,7 @@ public class DashboardQueryRepository {
                 .rejected(toLong(t.get(4)))
                 .selected(toLong(t.get(5)))
                 .withdrawn(toLong(t.get(6)))
+                .cancelled(toLong(t.get(7)))
                 .build();
     }
 
@@ -371,7 +374,8 @@ public class DashboardQueryRepository {
                             count(case when a.status = :shortlisted then 1 end),
                             count(case when a.status = :rejected then 1 end),
                             count(case when a.status = :selected then 1 end),
-                            count(case when a.status = :withdrawn then 1 end)
+                            count(case when a.status = :withdrawn then 1 end),
+                            count(case when a.status = :cancelled then 1 end)
                         from Application a
                         where a.student.id = :studentId
                         """, Tuple.class)
@@ -382,6 +386,7 @@ public class DashboardQueryRepository {
                 .setParameter("rejected", ApplicationStatus.REJECTED)
                 .setParameter("selected", ApplicationStatus.SELECTED)
                 .setParameter("withdrawn", ApplicationStatus.WITHDRAWN)
+                .setParameter("cancelled", ApplicationStatus.CANCELLED)
                 .getSingleResult();
 
         return ApplicationOverview.builder()
@@ -392,6 +397,7 @@ public class DashboardQueryRepository {
                 .rejected(toLong(t.get(4)))
                 .selected(toLong(t.get(5)))
                 .withdrawn(toLong(t.get(6)))
+                .cancelled(toLong(t.get(7)))
                 .build();
     }
 
@@ -828,7 +834,8 @@ public class DashboardQueryRepository {
                             count(case when a.status = :shortlisted then 1 end),
                             count(case when a.status = :rejected then 1 end),
                             count(case when a.status = :selected then 1 end),
-                            count(case when a.status = :withdrawn then 1 end)
+                            count(case when a.status = :withdrawn then 1 end),
+                            count(case when a.status = :cancelled then 1 end)
                         from Application a
                         where a.drive.company.id = :companyId
                         """, Tuple.class)
@@ -839,6 +846,7 @@ public class DashboardQueryRepository {
                 .setParameter("rejected", ApplicationStatus.REJECTED)
                 .setParameter("selected", ApplicationStatus.SELECTED)
                 .setParameter("withdrawn", ApplicationStatus.WITHDRAWN)
+                .setParameter("cancelled", ApplicationStatus.CANCELLED)
                 .getSingleResult();
 
         return ApplicationStats.builder()
@@ -849,6 +857,7 @@ public class DashboardQueryRepository {
                 .rejected(toLong(t.get(4)))
                 .selected(toLong(t.get(5)))
                 .withdrawn(toLong(t.get(6)))
+                .cancelled(toLong(t.get(7)))
                 .build();
     }
 

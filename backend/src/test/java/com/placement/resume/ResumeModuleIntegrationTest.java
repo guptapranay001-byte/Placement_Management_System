@@ -224,10 +224,13 @@ class ResumeModuleIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().bytes(PDF_V1));
 
-        // 6. Student B cannot access Student A's resume version; Company is blocked completely; Unauthenticated is 401
+        // 6. Student B receives consistent 404 for Student A's resume version (same as nonexistent ID); Company is blocked; Unauthenticated is 401
         mockMvc.perform(get("/api/v1/resumes/me/versions/{id}/download", v1Id)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentBToken))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/resumes/me/versions/{id}/download", 999999L)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentBToken))
+                .andExpect(status().isNotFound());
 
         mockMvc.perform(get("/api/v1/resumes/students/{studentId}", studentAId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + companyToken))

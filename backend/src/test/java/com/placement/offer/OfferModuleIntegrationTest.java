@@ -547,8 +547,9 @@ class OfferModuleIntegrationTest {
         long appForInterview = applyToDrive(studentToken, drive3);
         selectApplication(adminToken, appForOffer);
 
-        OfferResponse created = offerService.createOfferByAdmin(buildCreateOfferReq(appForOffer));
-        offerService.releaseOfferByAdmin(created.getId());
+        long adminUserId = userRepository.findByEmail(adminEmail).orElseThrow().getId();
+        OfferResponse created = offerService.createOfferByAdmin(adminUserId, buildCreateOfferReq(appForOffer));
+        offerService.releaseOfferByAdmin(adminUserId, created.getId());
 
         long userId = userRepository.findByEmail(studentEmail).orElseThrow().getId();
 
@@ -594,7 +595,7 @@ class OfferModuleIntegrationTest {
             intReq.setInterviewerName("Panel");
             intReq.setInterviewerEmail("panel@race.com");
             try {
-                interviewService.scheduleInterviewByAdmin(intReq);
+                interviewService.scheduleInterviewByAdmin(adminUserId, intReq);
                 return false;
             } catch (BadRequestException ex) {
                 return ex.getMessage().contains("UNPLACED");
@@ -636,10 +637,11 @@ class OfferModuleIntegrationTest {
         selectApplication(adminToken, app1);
         selectApplication(adminToken, app2);
 
-        OfferResponse o1 = offerService.createOfferByAdmin(buildCreateOfferReq(app1));
-        OfferResponse o2 = offerService.createOfferByAdmin(buildCreateOfferReq(app2));
-        offerService.releaseOfferByAdmin(o1.getId());
-        offerService.releaseOfferByAdmin(o2.getId());
+        long adminUserId = userRepository.findByEmail(adminEmail).orElseThrow().getId();
+        OfferResponse o1 = offerService.createOfferByAdmin(adminUserId, buildCreateOfferReq(app1));
+        OfferResponse o2 = offerService.createOfferByAdmin(adminUserId, buildCreateOfferReq(app2));
+        offerService.releaseOfferByAdmin(adminUserId, o1.getId());
+        offerService.releaseOfferByAdmin(adminUserId, o2.getId());
 
         long userId = userRepository.findByEmail(studentEmail).orElseThrow().getId();
 
@@ -665,6 +667,105 @@ class OfferModuleIntegrationTest {
                 .filter(o -> o.getStatus() == com.placement.offer.entity.OfferStatus.ACCEPTED)
                 .count();
         assertThat(acceptedCount).isEqualTo(1);
+    }
+
+    @Test
+    void companyDraftOfferDeletion_enforcesOwnershipRolesNonDraftRejectionAndPdfCleanup() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        seedAdmin("tpo.del." + suffix + "@college.edu");
+        String adminToken = loginAndExtractToken("tpo.del." + suffix + "@college.edu", "AdminPass@123");
+
+        User branchAdmin = new User();
+        branchAdmin.setFullName("Branch Admin");
+        branchAdmin.setEmail("branch.del." + suffix + ".cse@jecrc.ac.in");
+        branchAdmin.setPassword(passwordEncoder.encode("AdminPass@123"));
+        branchAdmin.setRole(UserRole.BRANCH_ADMIN);
+        branchAdmin.setInstitution(com.placement.auth.entity.Institution.JECRC_FOUNDATION);
+        branchAdmin.setBranch(com.placement.auth.entity.DepartmentBranch.CSE);
+        branchAdmin.setEnabled(true);
+        branchAdmin.setEmailVerified(true);
+        userRepository.saveAndFlush(branchAdmin);
+        String branchToken = loginAndExtractToken(branchAdmin.getEmail(), "AdminPass@123");
+
+        String coAToken = registerAndExtractToken("CoA HR", "hr.a." + suffix + "@delco.com", UserRole.COMPANY);
+        long coAId = createAndVerifyCompany(adminToken, coAToken, "DelCo A " + suffix);
+        String coBToken = registerAndExtractToken("CoB HR", "hr.b." + suffix + "@delco.com", UserRole.COMPANY);
+        createAndVerifyCompany(adminToken, coBToken, "DelCo B " + suffix);
+
+        String s1Token = registerAndExtractToken("Student One", "s1.del." + suffix + ".cse27@jecrc.ac.in", UserRole.STUDENT);
+        createAndVerifyStudent(adminToken, s1Token, "23DELA" + suffix.substring(Math.max(0, suffix.length() - 6)));
+        String s2Token = registerAndExtractToken("Student Two", "s2.del." + suffix + ".cse27@jecrc.ac.in", UserRole.STUDENT);
+        createAndVerifyStudent(adminToken, s2Token, "23DELB" + suffix.substring(Math.max(0, suffix.length() - 6)));
+
+        long driveId = createOpenDrive(adminToken, coAId, "Platform Engineer");
+        long app1 = applyToDrive(s1Token, driveId);
+        long app2 = applyToDrive(s2Token, driveId);
+        selectApplication(adminToken, app1);
+        selectApplication(adminToken, app2);
+
+        long draft1 = extractId(mockMvc.perform(post("/api/v1/offers/company")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + coAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(buildCreateOfferReq(app1))))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+        MockMultipartFile letter = new MockMultipartFile(
+                "file", "co_draft.pdf", MediaType.APPLICATION_PDF_VALUE, OFFER_LETTER_V1
+        );
+        mockMvc.perform(multipart("/api/v1/offers/company/{id}/letter", draft1)
+                        .file(letter)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + coAToken))
+                .andExpect(status().isOk());
+        assertThat(countStoredOfferLetters()).isEqualTo(1);
+
+        // Role restrictions & cross-company ownership return 403 and preserve offer + PDF
+        for (String forbiddenToken : List.of(coBToken, s1Token, adminToken, branchToken)) {
+            mockMvc.perform(delete("/api/v1/offers/company/{id}", draft1)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+        }
+        assertThat(offerRepository.existsById(draft1)).isTrue();
+        assertThat(countStoredOfferLetters()).isEqualTo(1);
+
+        // Non-DRAFT rejection (PENDING -> ACCEPTED) preserves offer and placement history
+        mockMvc.perform(patch("/api/v1/offers/company/{id}/release", draft1)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + coAToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/offers/company/{id}", draft1)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + coAToken))
+                .andExpect(status().isBadRequest());
+        assertThat(offerRepository.existsById(draft1)).isTrue();
+
+        mockMvc.perform(patch("/api/v1/offers/me/{id}/accept", draft1)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + s1Token))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/offers/company/{id}", draft1)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + coAToken))
+                .andExpect(status().isBadRequest());
+        assertThat(offerRepository.findById(draft1).orElseThrow().getStatus()).isEqualTo(OfferStatus.ACCEPTED);
+
+        // Owned DRAFT offer with PDF succeeds and cleans PDF on disk after commit
+        long draft2 = extractId(mockMvc.perform(post("/api/v1/offers/company")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + coAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(buildCreateOfferReq(app2))))
+                .andExpect(status().isCreated())
+                .andReturn());
+        mockMvc.perform(multipart("/api/v1/offers/company/{id}/letter", draft2)
+                        .file(letter)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + coAToken))
+                .andExpect(status().isOk());
+        assertThat(countStoredOfferLetters()).isEqualTo(2);
+
+        mockMvc.perform(delete("/api/v1/offers/company/{id}", draft2)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + coAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        assertThat(offerRepository.existsById(draft2)).isFalse();
+        assertThat(offerRepository.existsById(draft1)).isTrue();
+        assertThat(countStoredOfferLetters()).isEqualTo(1);
     }
 
     private boolean tryAcceptConcurrently(

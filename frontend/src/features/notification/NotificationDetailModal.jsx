@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDateTime } from '../placement/driveFormatters';
-import { getSafeExternalUrl, isSafeInternalPath } from '../../utils/urlUtils';
+import { resolveNotificationAction } from './notificationUtils';
 import {
   NotificationTypeIcon,
   NotificationTypePill,
@@ -21,6 +21,7 @@ export function NotificationDetailModal({
   error,
   notification,
   busyAction = '',
+  userRole = '',
   onClose,
   onRetry,
   onMarkAsRead,
@@ -39,10 +40,8 @@ export function NotificationDetailModal({
 
   if (!open) return null;
 
-  const safeExternalActionUrl = getSafeExternalUrl(notification?.actionUrl);
-  const safeInternalActionPath = isSafeInternalPath(notification?.actionUrl)
-    ? notification.actionUrl.trim()
-    : null;
+  const { externalUrl: safeExternalActionUrl, internalPath: safeInternalActionPath } =
+    resolveNotificationAction(notification?.actionUrl, userRole);
 
   return (
     <div

@@ -25,6 +25,8 @@ import com.placement.placement.entity.DriveStatus;
 import com.placement.placement.entity.EmploymentType;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -95,6 +97,7 @@ public class OfferService {
     private final OfferMapper offerMapper;
     private final Clock clock;
     private final ApplicationEventPublisher eventPublisher;
+    private final BranchAccessService branchAccessService;
 
     // --- Scheduled Expiry ---
 
@@ -137,13 +140,15 @@ public class OfferService {
     // --- Admin Operations ---
 
     @Transactional
-    public OfferResponse createOfferByAdmin(CreateOfferRequest request) {
+    public OfferResponse createOfferByAdmin(Long actingUserId, CreateOfferRequest request) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Application application = lockStudentAndLoadApplication(request.getApplicationId());
         return createDraftOfferCore(application, request);
     }
 
     @Transactional(readOnly = true)
     public PagedResponse<OfferSummaryResponse> listOffersForAdmin(
+            Long actingUserId,
             Long studentId,
             Long companyId,
             Long driveId,
@@ -156,66 +161,80 @@ public class OfferService {
             LocalDateTime expiryFrom,
             LocalDateTime expiryTo,
             String search,
+            String branch,
             Pageable pageable
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
         validateSort(pageable);
         validateFilterRanges(minCtcLpa, maxCtcLpa, releaseFrom, releaseTo, expiryFrom, expiryTo);
+        if (scope.isBranchAdmin()) {
+            if (studentId != null) {
+                studentRepository.findById(studentId).ifPresent(student ->
+                        branchAccessService.assertCanAccessStudentBranch(scope, student.getBranch()));
+            }
+            if (driveId != null) {
+                driveRepository.findDetailedById(driveId).ifPresent(drive ->
+                        branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches()));
+            }
+        }
         LocalDateTime referenceTime = now();
         Specification<Offer> spec = OfferSpecifications.filterForAdmin(
                 studentId, companyId, driveId, status, employmentType, minCtcLpa, maxCtcLpa,
-                releaseFrom, releaseTo, expiryFrom, expiryTo, search, referenceTime
+                releaseFrom, releaseTo, expiryFrom, expiryTo, search, effectiveBranch, referenceTime
         );
         Page<OfferSummaryResponse> page = offerRepository.findSummaryPage(spec, pageable, referenceTime);
         return PagedResponse.from(page);
     }
 
     @Transactional(readOnly = true)
-    public OfferResponse getOfferForAdmin(Long offerId) {
+    public OfferResponse getOfferForAdmin(Long actingUserId, Long offerId) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Offer offer = findDetailedOfferById(offerId);
+        branchAccessService.assertCanAccessStudentBranch(scope, offer.getApplication().getStudent().getBranch());
         return offerMapper.toResponse(offer, now());
     }
 
     @Transactional
-    public OfferResponse updateDraftOfferByAdmin(Long offerId, UpdateOfferRequest request) {
+    public OfferResponse updateDraftOfferByAdmin(Long actingUserId, Long offerId, UpdateOfferRequest request) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Offer offer = lockStudentThenOffer(offerId);
         return updateDraftOfferCore(offer, request);
     }
 
     @Transactional
-    public OfferResponse releaseOfferByAdmin(Long offerId) {
+    public OfferResponse releaseOfferByAdmin(Long actingUserId, Long offerId) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Offer offer = lockStudentThenOffer(offerId);
         return releaseOfferCore(offer);
     }
 
     @Transactional
-    public OfferResponse withdrawOfferByAdmin(Long offerId, WithdrawOfferRequest request) {
+    public OfferResponse withdrawOfferByAdmin(Long actingUserId, Long offerId, WithdrawOfferRequest request) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Offer offer = lockStudentThenOffer(offerId);
         return withdrawOfferCore(offer, request);
     }
 
     @Transactional
-    public void deleteDraftOfferByAdmin(Long offerId) {
+    public void deleteDraftOfferByAdmin(Long actingUserId, Long offerId) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Offer offer = lockStudentThenOffer(offerId);
-        if (!offer.getStatus().isDraft()) {
-            throw new BadRequestException("Only DRAFT offers can be deleted (current status: " + offer.getStatus() + ")");
-        }
-        String storageKey = offer.getOfferLetterStorageKey();
-        offerRepository.delete(offer);
-        offerRepository.flush();
-        if (storageKey != null && !storageKey.isBlank()) {
-            TransactionFileCleanup.runAfterCommit(() -> letterStorageService.deleteRequired(storageKey));
-        }
+        deleteDraftOfferCore(offer);
     }
 
     @Transactional
-    public OfferResponse uploadOfferLetterByAdmin(Long offerId, MultipartFile file) {
+    public OfferResponse uploadOfferLetterByAdmin(Long actingUserId, Long offerId, MultipartFile file) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Offer offer = lockStudentThenOffer(offerId);
         return uploadOfferLetterCore(offer, file);
     }
 
     @Transactional(readOnly = true)
-    public OfferLetterDownloadPayload downloadOfferLetterByAdmin(Long offerId) {
+    public OfferLetterDownloadPayload downloadOfferLetterByAdmin(Long actingUserId, Long offerId) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Offer offer = findDetailedOfferById(offerId);
+        branchAccessService.assertCanAccessStudentBranch(scope, offer.getApplication().getStudent().getBranch());
         return buildDownloadPayload(offer);
     }
 
@@ -294,6 +313,14 @@ public class OfferService {
         Offer offer = lockStudentThenOffer(offerId);
         verifyCompanyOwnsOffer(company.getId(), offer);
         return withdrawOfferCore(offer, request);
+    }
+
+    @Transactional
+    public void deleteDraftOfferByCompany(Long companyUserId, Long offerId) {
+        Company company = requireCompanyByUserId(companyUserId);
+        Offer offer = lockStudentThenOffer(offerId);
+        verifyCompanyOwnsOffer(company.getId(), offer);
+        deleteDraftOfferCore(offer);
     }
 
     @Transactional
@@ -490,6 +517,18 @@ public class OfferService {
         Offer saved = offerRepository.saveAndFlush(offer);
         eventPublisher.publishEvent(PlacementNotificationEvent.offerWithdrawn(saved, notifyStudent));
         return offerMapper.toResponse(saved, currentNow);
+    }
+
+    private void deleteDraftOfferCore(Offer offer) {
+        if (!offer.getStatus().isDraft()) {
+            throw new BadRequestException("Only DRAFT offers can be deleted (current status: " + offer.getStatus() + ")");
+        }
+        String storageKey = offer.getOfferLetterStorageKey();
+        offerRepository.delete(offer);
+        offerRepository.flush();
+        if (storageKey != null && !storageKey.isBlank()) {
+            TransactionFileCleanup.runAfterCommit(() -> letterStorageService.deleteRequired(storageKey));
+        }
     }
 
     private OfferResponse uploadOfferLetterCore(Offer offer, MultipartFile file) {

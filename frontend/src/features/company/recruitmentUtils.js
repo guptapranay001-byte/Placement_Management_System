@@ -5,6 +5,7 @@ export const REVIEWER_ALLOWED_TRANSITIONS = {
   REJECTED: [],
   SELECTED: [],
   WITHDRAWN: [],
+  CANCELLED: [],
 };
 
 export function getAllowedApplicantTransitions(status) {

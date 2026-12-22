@@ -18,6 +18,8 @@ import com.placement.common.response.PagedResponse;
 import com.placement.common.util.SortValidationUtil;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.Student;
 import com.placement.student.repository.StudentRepository;
 import jakarta.persistence.Tuple;
@@ -64,16 +66,19 @@ public class AttendanceService {
     private final UserAccountLookupService userAccountLookupService;
     private final AttendanceMapper attendanceMapper;
     private final Clock clock;
+    private final BranchAccessService branchAccessService;
 
     // --- Admin Operations ---
 
     @Transactional
     public AttendanceResponse markAttendance(Long adminUserId, MarkAttendanceRequest request) {
+        AdminScope scope = branchAccessService.requireAdminScope(adminUserId);
         Application application = applicationRepository.findDetailedById(request.getApplicationId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Application not found with id: " + request.getApplicationId()
                 ));
 
+        branchAccessService.assertCanAccessStudentBranch(scope, application.getStudent().getBranch());
         validateApplicationEligibleForAttendance(application);
 
         if (attendanceRepository.existsByApplicationId(application.getId())) {
@@ -105,10 +110,15 @@ public class AttendanceService {
 
     @Transactional
     public BulkAttendanceResponse markBulkAttendance(Long adminUserId, BulkAttendanceRequest request) {
+        AdminScope scope = branchAccessService.requireAdminScope(adminUserId);
         PlacementDrive drive = driveRepository.findDetailedById(request.getDriveId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Placement drive not found with id: " + request.getDriveId()
                 ));
+
+        if (scope.isBranchAdmin()) {
+            branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches());
+        }
 
         List<BulkAttendanceItem> items = request.getAttendanceRecords();
         Set<Long> seenIds = new LinkedHashSet<>();
@@ -143,6 +153,12 @@ public class AttendanceService {
             );
         }
 
+        if (scope.isBranchAdmin()) {
+            for (Long id : seenIds) {
+                branchAccessService.assertCanAccessStudentBranch(scope, applicationsById.get(id).getStudent().getBranch());
+            }
+        }
+
         List<Long> ineligibleAppIds = seenIds.stream()
                 .filter(id -> {
                     ApplicationStatus status = applicationsById.get(id).getStatus();
@@ -151,7 +167,7 @@ public class AttendanceService {
                 .toList();
         if (!ineligibleAppIds.isEmpty()) {
             throw new BadRequestException(
-                    "Attendance cannot be marked for WITHDRAWN or REJECTED applications: " + ineligibleAppIds
+                    "Attendance cannot be marked for WITHDRAWN, REJECTED, or CANCELLED applications: " + ineligibleAppIds
             );
         }
 
@@ -198,28 +214,48 @@ public class AttendanceService {
 
     @Transactional(readOnly = true)
     public PagedResponse<AttendanceResponse> listAttendanceForAdmin(
+            Long actingUserId,
             Long driveId,
             Long applicationId,
             Long studentId,
             AttendanceStatus status,
             LocalDateTime dateFrom,
             LocalDateTime dateTo,
+            String branch,
             Pageable pageable
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
         validateSort(pageable);
         if (dateFrom != null && dateTo != null && dateFrom.isAfter(dateTo)) {
             throw new BadRequestException("dateFrom cannot be after dateTo");
         }
+        if (scope.isBranchAdmin()) {
+            if (studentId != null) {
+                studentRepository.findById(studentId).ifPresent(student ->
+                        branchAccessService.assertCanAccessStudentBranch(scope, student.getBranch()));
+            }
+            if (applicationId != null) {
+                applicationRepository.findDetailedById(applicationId).ifPresent(app ->
+                        branchAccessService.assertCanAccessStudentBranch(scope, app.getStudent().getBranch()));
+            }
+            if (driveId != null) {
+                driveRepository.findDetailedById(driveId).ifPresent(drive ->
+                        branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches()));
+            }
+        }
         Specification<Attendance> spec = AttendanceSpecifications.filterForAdmin(
-                driveId, applicationId, studentId, status, dateFrom, dateTo
+                driveId, applicationId, studentId, status, dateFrom, dateTo, effectiveBranch
         );
         Page<AttendanceResponse> page = attendanceRepository.findAdminSummaryPage(spec, pageable);
         return PagedResponse.from(page);
     }
 
     @Transactional(readOnly = true)
-    public AttendanceResponse getAttendanceForAdmin(Long attendanceId) {
+    public AttendanceResponse getAttendanceForAdmin(Long actingUserId, Long attendanceId) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Attendance attendance = loadDetailedAttendance(attendanceId);
+        branchAccessService.assertCanAccessStudentBranch(scope, attendance.getApplication().getStudent().getBranch());
         return attendanceMapper.toAdminResponse(attendance);
     }
 
@@ -229,7 +265,9 @@ public class AttendanceService {
             Long attendanceId,
             UpdateAttendanceRequest request
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(adminUserId);
         Attendance attendance = loadDetailedAttendance(attendanceId);
+        branchAccessService.assertCanAccessStudentBranch(scope, attendance.getApplication().getStudent().getBranch());
         validateApplicationEligibleForAttendance(attendance.getApplication());
         User marker = userAccountLookupService.getRequiredUser(adminUserId);
 
@@ -243,7 +281,8 @@ public class AttendanceService {
     }
 
     @Transactional
-    public void deleteAttendance(Long attendanceId) {
+    public void deleteAttendance(Long actingUserId, Long attendanceId) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Attendance attendance = attendanceRepository.findById(attendanceId)
                 .orElseThrow(() -> new ResourceNotFoundException("Attendance record not found with id: " + attendanceId));
         attendanceRepository.delete(attendance);
@@ -251,29 +290,41 @@ public class AttendanceService {
 
     @Transactional(readOnly = true)
     public PagedResponse<AttendanceResponse> listDriveAttendance(
+            Long actingUserId,
             Long driveId,
             AttendanceStatus status,
+            String branch,
             Pageable pageable
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
         validateSort(pageable);
-        if (!driveRepository.existsById(driveId)) {
-            throw new ResourceNotFoundException("Placement drive not found with id: " + driveId);
+        PlacementDrive drive = driveRepository.findDetailedById(driveId)
+                .orElseThrow(() -> new ResourceNotFoundException("Placement drive not found with id: " + driveId));
+        if (scope.isBranchAdmin()) {
+            branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches());
         }
         Page<AttendanceResponse> page = attendanceRepository
-                .findAdminSummaryPage(AttendanceSpecifications.forDrive(driveId, status), pageable);
+                .findAdminSummaryPage(AttendanceSpecifications.forDrive(driveId, status, effectiveBranch), pageable);
         return PagedResponse.from(page);
     }
 
     @Transactional(readOnly = true)
-    public DriveAttendanceSummaryResponse getDriveAttendanceSummary(Long driveId) {
+    public DriveAttendanceSummaryResponse getDriveAttendanceSummary(Long actingUserId, Long driveId, String branch) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
         PlacementDrive drive = driveRepository.findDetailedById(driveId)
                 .orElseThrow(() -> new ResourceNotFoundException("Placement drive not found with id: " + driveId));
+        if (scope.isBranchAdmin()) {
+            branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches());
+        }
 
         Tuple counts = attendanceRepository.fetchDriveAttendanceCounts(
                 driveId,
                 AttendanceStatus.PRESENT,
                 AttendanceStatus.ABSENT,
-                ApplicationStatus.attendanceExcludedStatuses()
+                ApplicationStatus.attendanceExcludedStatuses(),
+                effectiveBranch
         );
         long totalApplicants = toLong(counts.get(0));
         long totalMarked = toLong(counts.get(1));

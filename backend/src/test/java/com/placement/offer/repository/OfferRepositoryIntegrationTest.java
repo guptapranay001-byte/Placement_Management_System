@@ -107,7 +107,7 @@ class OfferRepositoryIntegrationTest {
         Page<Offer> adminFiltered = offerRepository.findAll(
                 OfferSpecifications.filterForAdmin(
                         studentA.getId(), beta.getId(), null, OfferStatus.DRAFT, null,
-                        null, null, null, null, null, null, "ishita", now
+                        null, null, null, null, null, null, "ishita", null, now
                 ),
                 PageRequest.of(0, 10)
         );
@@ -121,7 +121,7 @@ class OfferRepositoryIntegrationTest {
     }
 
     @Test
-    void expireOverduePendingOffers_updatesOnlyPendingAtOrAfterDeadlineAndLeavesOtherStatusesIntact() {
+    void offerSpecifications_distinguishActivePendingFromOverduePending() {
         Student student = createStudent("exp.offer@college.edu", "Meera Seth", "23BCON605");
         Company acme = createCompany("hr@exp-offer.com", "Expiry Corp");
 
@@ -177,7 +177,7 @@ class OfferRepositoryIntegrationTest {
         Page<Offer> activePendingSpec = offerRepository.findAll(
                 OfferSpecifications.filterForAdmin(
                         null, acme.getId(), null, OfferStatus.PENDING, null,
-                        null, null, null, null, null, null, null, referenceNow
+                        null, null, null, null, null, null, null, null, referenceNow
                 ),
                 PageRequest.of(0, 10)
         );
@@ -187,30 +187,11 @@ class OfferRepositoryIntegrationTest {
         Page<Offer> effectiveExpiredSpec = offerRepository.findAll(
                 OfferSpecifications.filterForAdmin(
                         null, acme.getId(), null, OfferStatus.EXPIRED, null,
-                        null, null, null, null, null, null, null, referenceNow
+                        null, null, null, null, null, null, null, null, referenceNow
                 ),
                 PageRequest.of(0, 10)
         );
         assertThat(effectiveExpiredSpec.getTotalElements()).isEqualTo(2);
-
-        // Execute bulk scheduler update
-        int updatedCount = offerRepository.expireOverduePendingOffers(referenceNow);
-        assertThat(updatedCount).isEqualTo(2);
-
-        assertThat(offerRepository.findById(pendingBeforeExpiry.getId()).orElseThrow().getStatus())
-                .isEqualTo(OfferStatus.PENDING);
-        assertThat(offerRepository.findById(pendingAtDeadline.getId()).orElseThrow().getStatus())
-                .isEqualTo(OfferStatus.EXPIRED);
-        assertThat(offerRepository.findById(pendingPastExpiry.getId()).orElseThrow().getStatus())
-                .isEqualTo(OfferStatus.EXPIRED);
-        assertThat(offerRepository.findById(acceptedPastExpiry.getId()).orElseThrow().getStatus())
-                .isEqualTo(OfferStatus.ACCEPTED);
-        assertThat(offerRepository.findById(rejectedPastExpiry.getId()).orElseThrow().getStatus())
-                .isEqualTo(OfferStatus.REJECTED);
-        assertThat(offerRepository.findById(withdrawnPastExpiry.getId()).orElseThrow().getStatus())
-                .isEqualTo(OfferStatus.WITHDRAWN);
-        assertThat(offerRepository.findById(draftPastExpiry.getId()).orElseThrow().getStatus())
-                .isEqualTo(OfferStatus.DRAFT);
     }
 
     @Test

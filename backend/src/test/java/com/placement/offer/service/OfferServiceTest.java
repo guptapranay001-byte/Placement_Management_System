@@ -21,6 +21,9 @@ import com.placement.placement.entity.DriveStatus;
 import com.placement.placement.entity.EmploymentType;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -74,6 +77,8 @@ class OfferServiceTest {
     private PlacementDriveRepository driveRepository;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
 
     private OfferProperties offerProperties;
     private OfferLetterStorageService letterStorageService;
@@ -105,8 +110,11 @@ class OfferServiceTest {
                 letterStorageService,
                 new OfferMapper(),
                 mutableClock,
-                eventPublisher
+                eventPublisher,
+                new BranchAccessService(adminScopeResolver)
         );
+        lenient().when(adminScopeResolver.resolveForUser(1L))
+                .thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
 
         User studentUser = new User();
         studentUser.setId(10L);
@@ -149,21 +157,21 @@ class OfferServiceTest {
 
         // Rejects non-SELECTED application
         selectedApp.setStatus(ApplicationStatus.SHORTLISTED);
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(req))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("SELECTED");
 
         // Rejects unverified company
         selectedApp.setStatus(ApplicationStatus.SELECTED);
         verifiedCompany.setVerificationStatus(CompanyVerificationStatus.PENDING);
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(req))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("verified companies");
 
         // Rejects PLACED student from receiving new offers
         verifiedCompany.setVerificationStatus(CompanyVerificationStatus.VERIFIED);
         student.setPlacementStatus(PlacementStatus.PLACED);
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(req))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("UNPLACED");
 
@@ -172,7 +180,7 @@ class OfferServiceTest {
         offerProperties.setAllowMultipleOffers(false);
         when(offerRepository.existsByApplicationId(500L)).thenReturn(false);
         when(offerRepository.existsByApplicationStudentIdAndStatusIn(eq(100L), anyCollection())).thenReturn(true);
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(req))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, req))
                 .isInstanceOf(DuplicateResourceException.class)
                 .hasMessageContaining("Multiple offers");
 
@@ -180,7 +188,7 @@ class OfferServiceTest {
         offerProperties.setAllowMultipleOffers(true);
         when(offerRepository.saveAndFlush(any(Offer.class)))
                 .thenThrow(new DataIntegrityViolationException("uk_offers_application_id"));
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(req))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, req))
                 .isInstanceOf(DuplicateResourceException.class);
     }
 
@@ -192,32 +200,32 @@ class OfferServiceTest {
 
         CreateOfferRequest zeroCtc = buildCreateRequest(500L);
         zeroCtc.setCtcLpa(BigDecimal.ZERO);
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(zeroCtc))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, zeroCtc))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("CTC");
 
         CreateOfferRequest negativeBonus = buildCreateRequest(500L);
         negativeBonus.setJoiningBonus(new BigDecimal("-5000.00"));
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(negativeBonus))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, negativeBonus))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("negative");
 
         CreateOfferRequest pastExpiry = buildCreateRequest(500L);
         pastExpiry.setOfferExpiryDate(now().minusHours(2));
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(pastExpiry))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, pastExpiry))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("future");
 
         CreateOfferRequest expiryBeforeRelease = buildCreateRequest(500L);
         expiryBeforeRelease.setOfferReleaseDate(now().plusDays(10));
         expiryBeforeRelease.setOfferExpiryDate(now().plusDays(5));
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(expiryBeforeRelease))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, expiryBeforeRelease))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("after offer release date");
 
         CreateOfferRequest pastJoining = buildCreateRequest(500L);
         pastJoining.setExpectedJoiningDate(now().toLocalDate().minusDays(1));
-        assertThatThrownBy(() -> offerService.createOfferByAdmin(pastJoining))
+        assertThatThrownBy(() -> offerService.createOfferByAdmin(1L, pastJoining))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("in the past");
     }
@@ -240,12 +248,12 @@ class OfferServiceTest {
                 .isInstanceOf(ForbiddenOperationException.class);
 
         // Release DRAFT -> PENDING
-        OfferResponse released = offerService.releaseOfferByAdmin(900L);
+        OfferResponse released = offerService.releaseOfferByAdmin(1L, 900L);
         assertThat(released.getStatus()).isEqualTo(OfferStatus.PENDING);
         assertThat(released.getOfferReleaseDate()).isNotNull();
 
         // Cannot modify released PENDING offer via PUT
-        assertThatThrownBy(() -> offerService.updateDraftOfferByAdmin(900L, buildCreateRequest(500L)))
+        assertThatThrownBy(() -> offerService.updateDraftOfferByAdmin(1L, 900L, buildCreateRequest(500L)))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("DRAFT");
 
@@ -272,7 +280,7 @@ class OfferServiceTest {
         assertThat(otherPending.getStatus()).isEqualTo(OfferStatus.REJECTED);
 
         // Accepted offer cannot be withdrawn or rejected later
-        assertThatThrownBy(() -> offerService.withdrawOfferByAdmin(900L, null))
+        assertThatThrownBy(() -> offerService.withdrawOfferByAdmin(1L, 900L, null))
                 .isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> offerService.rejectOffer(10L, 900L, null))
                 .isInstanceOf(BadRequestException.class);
@@ -293,12 +301,12 @@ class OfferServiceTest {
 
         // 1. Before expiry: remains PENDING
         mutableClock.setLocalDateTime(exactDeadline.minusSeconds(1));
-        assertThat(offerService.getOfferForAdmin(900L).getStatus()).isEqualTo(OfferStatus.PENDING);
+        assertThat(offerService.getOfferForAdmin(1L, 900L).getStatus()).isEqualTo(OfferStatus.PENDING);
         assertThat(offerService.getMyOffer(10L, 900L).getStatus()).isEqualTo(OfferStatus.PENDING);
 
         // 2. At exact expiry deadline (now == offerExpiryDate): treated as EXPIRED even before scheduler runs
         mutableClock.setLocalDateTime(exactDeadline);
-        assertThat(offerService.getOfferForAdmin(900L).getStatus()).isEqualTo(OfferStatus.EXPIRED);
+        assertThat(offerService.getOfferForAdmin(1L, 900L).getStatus()).isEqualTo(OfferStatus.EXPIRED);
         assertThat(offerService.getMyOffer(10L, 900L).getStatus()).isEqualTo(OfferStatus.EXPIRED);
 
         assertThatThrownBy(() -> offerService.acceptOffer(10L, 900L, null))
@@ -307,7 +315,7 @@ class OfferServiceTest {
         assertThatThrownBy(() -> offerService.rejectOffer(10L, 900L, null))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("expired");
-        assertThatThrownBy(() -> offerService.withdrawOfferByAdmin(900L, null))
+        assertThatThrownBy(() -> offerService.withdrawOfferByAdmin(1L, 900L, null))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("EXPIRED");
 
@@ -356,7 +364,7 @@ class OfferServiceTest {
         assertThat(student.getPlacementStatus()).isEqualTo(PlacementStatus.PLACED);
 
         secondPending.setStatus(OfferStatus.PENDING);
-        OfferResponse withdrawn = offerService.withdrawOfferByAdmin(905L, null);
+        OfferResponse withdrawn = offerService.withdrawOfferByAdmin(1L, 905L, null);
         assertThat(withdrawn.getStatus()).isEqualTo(OfferStatus.WITHDRAWN);
         assertThat(student.getPlacementStatus()).isEqualTo(PlacementStatus.PLACED);
     }
@@ -390,7 +398,7 @@ class OfferServiceTest {
         when(offerRepository.saveAndFlush(any(Offer.class))).thenAnswer(inv -> inv.getArgument(0));
 
         MockMultipartFile spoofed = new MockMultipartFile("file", "offer.pdf", MediaType.APPLICATION_PDF_VALUE, "not pdf".getBytes());
-        assertThatThrownBy(() -> offerService.uploadOfferLetterByAdmin(900L, spoofed))
+        assertThatThrownBy(() -> offerService.uploadOfferLetterByAdmin(1L, 900L, spoofed))
                 .isInstanceOf(BadRequestException.class);
 
         InOrder lockOrder = inOrder(offerRepository, studentRepository);
@@ -400,23 +408,23 @@ class OfferServiceTest {
         lockOrder.verify(offerRepository).findDetailedById(900L);
 
         MockMultipartFile oversized = new MockMultipartFile("file", "big.pdf", MediaType.APPLICATION_PDF_VALUE, new byte[2048]);
-        assertThatThrownBy(() -> offerService.uploadOfferLetterByAdmin(900L, oversized))
+        assertThatThrownBy(() -> offerService.uploadOfferLetterByAdmin(1L, 900L, oversized))
                 .isInstanceOf(PayloadTooLargeException.class);
 
         MockMultipartFile v1 = new MockMultipartFile("file", "../evil/offer_v1.pdf", MediaType.APPLICATION_PDF_VALUE, VALID_PDF);
-        OfferResponse afterV1 = offerService.uploadOfferLetterByAdmin(900L, v1);
+        OfferResponse afterV1 = offerService.uploadOfferLetterByAdmin(1L, 900L, v1);
         assertThat(afterV1.isOfferLetterAvailable()).isTrue();
         assertThat(afterV1.getOfferLetterOriginalFilename()).isEqualTo("offer_v1.pdf");
         String firstKey = draft.getOfferLetterStorageKey();
         assertThat(Files.exists(letterStorageService.getRootLocation().resolve(firstKey))).isTrue();
 
         MockMultipartFile v2 = new MockMultipartFile("file", "offer_v2.pdf", MediaType.APPLICATION_PDF_VALUE, VALID_PDF);
-        offerService.uploadOfferLetterByAdmin(900L, v2);
+        offerService.uploadOfferLetterByAdmin(1L, 900L, v2);
         String secondKey = draft.getOfferLetterStorageKey();
         assertThat(Files.exists(letterStorageService.getRootLocation().resolve(firstKey))).isFalse();
         assertThat(Files.exists(letterStorageService.getRootLocation().resolve(secondKey))).isTrue();
 
-        offerService.deleteDraftOfferByAdmin(900L);
+        offerService.deleteDraftOfferByAdmin(1L, 900L);
         assertThat(Files.exists(letterStorageService.getRootLocation().resolve(secondKey))).isFalse();
     }
 
@@ -431,6 +439,57 @@ class OfferServiceTest {
 
         assertThatThrownBy(() -> offerService.getOfferForCompany(99L, 900L))
                 .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void deleteDraftOfferByCompany_enforcesLocksOwnershipDraftStatusAndDeletesPdf() throws Exception {
+        Offer draft = buildOffer(910L, OfferStatus.DRAFT);
+        when(companyRepository.findDetailedByUserId(20L)).thenReturn(Optional.of(verifiedCompany));
+        when(offerRepository.findStudentIdByOfferId(910L)).thenReturn(Optional.of(100L));
+        when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(student));
+        when(offerRepository.lockOfferById(910L)).thenReturn(Optional.of(draft));
+        when(offerRepository.findDetailedById(910L)).thenReturn(Optional.of(draft));
+        when(offerRepository.saveAndFlush(any(Offer.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MockMultipartFile pdf = new MockMultipartFile("file", "draft.pdf", MediaType.APPLICATION_PDF_VALUE, VALID_PDF);
+        offerService.uploadOfferLetterByCompany(20L, 910L, pdf);
+        String storageKey = draft.getOfferLetterStorageKey();
+        assertThat(Files.exists(letterStorageService.getRootLocation().resolve(storageKey))).isTrue();
+
+        // Cross-company rejection before deletion
+        Company otherCompany = new Company();
+        otherCompany.setId(9L);
+        when(companyRepository.findDetailedByUserId(99L)).thenReturn(Optional.of(otherCompany));
+        assertThatThrownBy(() -> offerService.deleteDraftOfferByCompany(99L, 910L))
+                .isInstanceOf(ForbiddenOperationException.class);
+        verify(offerRepository, never()).delete(any(Offer.class));
+        assertThat(Files.exists(letterStorageService.getRootLocation().resolve(storageKey))).isTrue();
+
+        // Non-DRAFT rejection
+        draft.setStatus(OfferStatus.PENDING);
+        assertThatThrownBy(() -> offerService.deleteDraftOfferByCompany(20L, 910L))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("DRAFT");
+        verify(offerRepository, never()).delete(any(Offer.class));
+
+        // Owned DRAFT deletion enforces lock order and removes PDF
+        draft.setStatus(OfferStatus.DRAFT);
+        clearInvocations(studentRepository, offerRepository);
+        when(offerRepository.findStudentIdByOfferId(910L)).thenReturn(Optional.of(100L));
+        when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(student));
+        when(offerRepository.lockOfferById(910L)).thenReturn(Optional.of(draft));
+        when(offerRepository.findDetailedById(910L)).thenReturn(Optional.of(draft));
+
+        offerService.deleteDraftOfferByCompany(20L, 910L);
+
+        InOrder order = inOrder(offerRepository, studentRepository);
+        order.verify(offerRepository).findStudentIdByOfferId(910L);
+        order.verify(studentRepository).findByIdForUpdate(100L);
+        order.verify(offerRepository).lockOfferById(910L);
+        order.verify(offerRepository).findDetailedById(910L);
+        order.verify(offerRepository).delete(draft);
+        order.verify(offerRepository).flush();
+        assertThat(Files.exists(letterStorageService.getRootLocation().resolve(storageKey))).isFalse();
     }
 
     private LocalDateTime now() {

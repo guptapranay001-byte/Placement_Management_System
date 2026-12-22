@@ -151,6 +151,7 @@ class NotificationControllerWebMvcTest {
     @Test
     void adminEndpoints_enforceAdminRoleAndValidateAnnouncements() throws Exception {
         mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(2L, "branch.cse@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
         mockBearerAuth(20L, "hr@company.com", UserRole.COMPANY, "company-token");
 
@@ -174,11 +175,13 @@ class NotificationControllerWebMvcTest {
                 .createdAt(LocalDateTime.now())
                 .build();
 
-        when(notificationService.createAnnouncement(eq(1L), any())).thenReturn(created);
-        when(notificationService.listAllNotificationsForAdmin(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(notificationService.createAnnouncement(any(), any())).thenReturn(created);
+        when(notificationService.listAllNotificationsForAdmin(any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of())));
-        when(notificationService.listAnnouncementsForAdmin(any()))
+        when(notificationService.listAnnouncementsForAdmin(any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of(created))));
+        when(notificationService.updateAnnouncement(any(), eq(12L), any())).thenReturn(created);
+        doNothing().when(notificationService).deleteAnnouncement(any(), eq(12L));
 
         // Student and Company forbidden from all admin endpoints
         mockMvc.perform(post("/api/v1/notifications/admin/announcements")
@@ -208,10 +211,32 @@ class NotificationControllerWebMvcTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(get("/api/v1/notifications/admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
         mockMvc.perform(get("/api/v1/notifications/admin/announcements")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].title").value("Drive Update"));
+
+        mockMvc.perform(get("/api/v1/notifications/admin/announcements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk());
+
+        UpdateAnnouncementRequest updateReq = UpdateAnnouncementRequest.builder()
+                .title("Updated Drive Update")
+                .message("Updated message.")
+                .notificationType(NotificationType.PLACEMENT_ANNOUNCEMENT)
+                .build();
+        mockMvc.perform(put("/api/v1/notifications/admin/announcements/12")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(updateReq)))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/notifications/admin/announcements/12")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk());
 
         // Invalid request body triggers 400 validation error
         CreateAnnouncementRequest blankReq = new CreateAnnouncementRequest();

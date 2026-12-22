@@ -167,10 +167,10 @@ class ResumeControllerWebMvcTest {
                 .andExpect(status().isForbidden());
 
         when(resumeService.downloadVersionForStudent(10L, 99L))
-                .thenThrow(new ForbiddenOperationException("You are not authorized to access another student's resume"));
+                .thenThrow(new ResourceNotFoundException("Resume version not found with id: 99"));
         mockMvc.perform(get("/api/v1/resumes/me/versions/99/download")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
 
         when(resumeService.downloadCurrentResumeByStudentId(1L, 5L))
                 .thenReturn(new ResumeDownloadPayload(

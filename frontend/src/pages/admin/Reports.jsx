@@ -18,8 +18,11 @@ import { analyticsService } from '../../services/analyticsService';
 import { dashboardService } from '../../services/dashboardService';
 import { companyService } from '../../services/companyService';
 import { placementService } from '../../services/placementService';
+import { useAuth } from '../../hooks/useAuth';
 import { parseApiError } from '../../utils/apiError';
 import { fetchAllPages } from '../../utils/paginationUtils';
+import { canViewCompanyDirectoryRole, isSuperAdminRole } from '../../utils/roleRoutes';
+import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import { AnalyticsFilterBar } from '../../features/analytics/AnalyticsFilterBar';
 import {
   AnalyticsKpiCard,
@@ -54,6 +57,11 @@ const TREND_SERIES = [
 ];
 
 export default function Reports() {
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const canViewCompanies = canViewCompanyDirectoryRole(user?.role);
+  const assignedBranchLabel = user?.branch ? getBranchLabel(user.branch) : 'Assigned Branch';
+
   // Reference dropdown options loaded once on mount
   const [branchOptions, setBranchOptions] = useState([]);
   const [graduationYearOptions, setGraduationYearOptions] = useState([]);
@@ -104,6 +112,10 @@ export default function Reports() {
   const [exportFeedback, setExportFeedback] = useState('');
 
   const loadAdminSummary = useCallback(async () => {
+    if (!isSuperAdmin) {
+      setDashboardSummary({ data: null, error: '' });
+      return;
+    }
     try {
       const dashData = await dashboardService.getAdminDashboard();
       setDashboardSummary({ data: dashData, error: '' });
@@ -113,13 +125,16 @@ export default function Reports() {
         error: parseApiError(err, 'Partner verification summary unavailable').message,
       });
     }
-  }, []);
+  }, [isSuperAdmin]);
 
   // Populate reference dropdown lists and unfiltered admin verification summary once on mount
   useEffect(() => {
     loadAdminSummary();
+    const companiesPromise = canViewCompanies
+      ? fetchAllPages((pageParams) => companyService.listCompanies(pageParams))
+      : Promise.resolve([]);
     Promise.allSettled([
-      fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
+      companiesPromise,
       fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
     ]).then(([coRes, drRes]) => {
       if (coRes.status === 'fulfilled') {
@@ -132,11 +147,14 @@ export default function Reports() {
         setDriveOptions(drRes.value || []);
       }
     });
-  }, [loadAdminSummary]);
+  }, [canViewCompanies, loadAdminSummary]);
 
   const loadAnalyticsSections = useCallback(
     async (activeFilterObj) => {
-      const queryParams = buildAnalyticsQueryParams(activeFilterObj);
+      const scopedFilter = isSuperAdmin
+        ? activeFilterObj
+        : { ...activeFilterObj, branch: '', companyId: '' };
+      const queryParams = buildAnalyticsQueryParams(scopedFilter);
 
       setPlacementState((prev) => ({ ...prev, loading: true, error: '' }));
       setPackageState((prev) => ({ ...prev, loading: true, error: '' }));
@@ -204,11 +222,14 @@ export default function Reports() {
         });
       }
     },
-    []
+    [isSuperAdmin]
   );
 
   const loadCompanySection = useCallback(async (activeFilterObj, pageNum, sortStr) => {
-    const queryParams = buildAnalyticsQueryParams(activeFilterObj);
+    const scopedFilter = isSuperAdmin
+      ? activeFilterObj
+      : { ...activeFilterObj, branch: '', companyId: '' };
+    const queryParams = buildAnalyticsQueryParams(scopedFilter);
     setCompanyState((prev) => ({ ...prev, loading: true, error: '' }));
 
     try {
@@ -237,7 +258,7 @@ export default function Reports() {
         error: parseApiError(err, 'Failed to fetch company analytics').message,
       }));
     }
-  }, []);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     loadAnalyticsSections(appliedFilters);
@@ -300,7 +321,10 @@ export default function Reports() {
       const totalCompanies = companyState.data?.totalElements ?? allCompanyRows.length;
       if (totalCompanies > allCompanyRows.length) {
         try {
-          const queryParams = buildAnalyticsQueryParams(appliedFilters);
+          const scopedFilter = isSuperAdmin
+            ? appliedFilters
+            : { ...appliedFilters, branch: '', companyId: '' };
+          const queryParams = buildAnalyticsQueryParams(scopedFilter);
           allCompanyRows = await fetchAllPages(
             (pageParams) => analyticsService.getCompanyAnalytics(pageParams),
             { ...queryParams, sort: companySort }
@@ -374,11 +398,14 @@ export default function Reports() {
               Admin Analytics & Reporting
             </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-              Placement Reports & Recruitment Insights
+              {isSuperAdmin
+                ? 'Placement Reports & Recruitment Insights'
+                : `Branch Placement Reports — ${assignedBranchLabel}`}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Cohort placement ratios, company hiring funnels, compensation bands, application
-              outcomes, and monthly recruitment timelines powered live by backend analytics.
+              {isSuperAdmin
+                ? 'Cohort placement ratios, company hiring funnels, compensation bands, application outcomes, and monthly recruitment timelines powered live by backend analytics.'
+                : `Cohort placement ratios, company hiring funnels, compensation bands, application outcomes, and monthly recruitment timelines scoped exclusively to ${assignedBranchLabel}.`}
             </p>
           </div>
 
@@ -452,6 +479,8 @@ export default function Reports() {
         companyOptions={companyOptions}
         driveOptions={driveOptions}
         loading={anyLoading}
+        isBranchAdmin={!isSuperAdmin}
+        lockedBranchLabel={assignedBranchLabel}
         onChangeFilter={handleFilterChange}
         onApply={handleApplyFilters}
         onReset={handleResetFilters}
@@ -708,10 +737,16 @@ export default function Reports() {
               ) : (
                 <EmptyOrUnavailableState
                   variant="unavailable"
-                  title="Verification Counts Unavailable"
+                  title={
+                    isSuperAdmin
+                      ? 'Verification Counts Unavailable'
+                      : 'Global Verification Totals Restricted'
+                  }
                   message={
-                    dashboardSummary.error ||
-                    'Unable to retrieve partner verification totals from dashboard summary.'
+                    isSuperAdmin
+                      ? dashboardSummary.error ||
+                        'Unable to retrieve partner verification totals from dashboard summary.'
+                      : 'Global company verification totals are available to Super Admin only.'
                   }
                 />
               )}
@@ -967,7 +1002,7 @@ export default function Reports() {
               ).toFixed(2)}% rej`}
               subtitle={`${formatCount(apps?.rejected)} rejected · ${formatCount(
                 apps?.withdrawn
-              )} withdrawn`}
+              )} withdrawn · ${formatCount(apps?.cancelled)} cancelled`}
               icon={BarChart3}
               accent="bg-red-50 text-red-700 border-red-200"
             />
@@ -1010,6 +1045,12 @@ export default function Reports() {
                   label: 'Withdrawn',
                   value: apps?.withdrawn ?? 0,
                   color: '#94a3b8',
+                },
+                {
+                  key: 'cancelled',
+                  label: 'Cancelled',
+                  value: apps?.cancelled ?? 0,
+                  color: '#f97316',
                 },
               ]}
             />

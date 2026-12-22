@@ -28,6 +28,7 @@ test('SUPPORTED_APPLICATION_STATUSES and STATUS_BADGE_MAP match exact backend Ap
     'SELECTED',
     'REJECTED',
     'WITHDRAWN',
+    'CANCELLED',
   ]);
 
   assert.deepEqual(
@@ -46,7 +47,9 @@ test('SUPPORTED_APPLICATION_STATUSES and STATUS_BADGE_MAP match exact backend Ap
   assert.equal(canWithdrawApplication('SELECTED'), false);
   assert.equal(canWithdrawApplication('REJECTED'), false);
   assert.equal(canWithdrawApplication('WITHDRAWN'), false);
+  assert.equal(canWithdrawApplication('CANCELLED'), false);
   assert.match(getWithdrawRestrictionMessage('SELECTED'), /cannot be withdrawn/i);
+  assert.match(getWithdrawRestrictionMessage('CANCELLED'), /cannot be withdrawn/i);
 });
 
 test('student application submission gating enforces eligibility, open window, and duplicate prevention', () => {

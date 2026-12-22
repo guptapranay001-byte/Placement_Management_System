@@ -10,7 +10,6 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.lang.Nullable;
@@ -46,6 +45,8 @@ public interface OfferRepository
 
     boolean existsByApplicationId(Long applicationId);
 
+    boolean existsByApplicationIdAndStatus(Long applicationId, OfferStatus status);
+
     boolean existsByApplicationStudentIdAndStatusIn(Long studentId, Collection<OfferStatus> statuses);
 
     boolean existsByApplicationStudentIdAndStatus(Long studentId, OfferStatus status);
@@ -59,6 +60,27 @@ public interface OfferRepository
     @Query("select o.application.student.id from Offer o where o.id = :offerId")
     Optional<Long> findStudentIdByOfferId(@Param("offerId") Long offerId);
 
+    @Query("""
+            select o.id from Offer o
+             where o.application.drive.id = :driveId
+               and o.status = :status
+             order by o.id asc
+            """)
+    List<Long> findIdsByDriveIdAndStatus(
+            @Param("driveId") Long driveId,
+            @Param("status") OfferStatus status
+    );
+
+    @Query("""
+            select distinct o.application.student.id from Offer o
+             where o.application.drive.id = :driveId
+               and o.status = :status
+            """)
+    List<Long> findStudentIdsByDriveIdAndStatus(
+            @Param("driveId") Long driveId,
+            @Param("status") OfferStatus status
+    );
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from Offer o where o.id = :offerId")
     Optional<Offer> lockOfferById(@Param("offerId") Long offerId);
@@ -70,29 +92,4 @@ public interface OfferRepository
              order by o.application.student.id asc, o.id asc
             """)
     List<Long> findPendingOfferIdsDueForExpiry(@Param("now") LocalDateTime now);
-
-    @EntityGraph(attributePaths = {
-            "application",
-            "application.student",
-            "application.student.user",
-            "application.drive",
-            "application.drive.company",
-            "application.drive.company.user"
-    })
-    @Query("""
-            select o from Offer o
-             where o.status = com.placement.offer.entity.OfferStatus.PENDING
-               and o.offerExpiryDate <= :now
-            """)
-    List<Offer> findPendingOffersDueForExpiry(@Param("now") LocalDateTime now);
-
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("""
-            update Offer o
-               set o.status = com.placement.offer.entity.OfferStatus.EXPIRED,
-                   o.updatedAt = :now
-             where o.status = com.placement.offer.entity.OfferStatus.PENDING
-               and o.offerExpiryDate <= :now
-            """)
-    int expireOverduePendingOffers(@Param("now") LocalDateTime now);
 }

@@ -111,7 +111,7 @@ class InterviewRepositoryIntegrationTest {
         // Admin filters across companies
         Page<Interview> adminSearch = interviewRepository.findAll(
                 InterviewSpecifications.filterForAdmin(
-                        null, studentA.getId(), null, null, null, null, null, null, null, "a.intv@college.edu"
+                        null, studentA.getId(), null, null, null, null, null, null, null, "a.intv@college.edu", null
                 ),
                 PageRequest.of(0, 10)
         );

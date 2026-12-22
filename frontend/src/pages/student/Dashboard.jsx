@@ -208,7 +208,11 @@ export default function Dashboard() {
           subtitle={
             profileMissing
               ? 'Create profile first'
-              : `${applications?.shortlisted ?? 0} shortlisted · ${applications?.selected ?? 0} selected`
+              : `${applications?.shortlisted ?? 0} shortlisted · ${applications?.selected ?? 0} selected${
+                  (applications?.cancelled ?? 0) > 0
+                    ? ` · ${applications.cancelled} cancelled`
+                    : ''
+                }`
           }
           icon={FileText}
           accent="blue"

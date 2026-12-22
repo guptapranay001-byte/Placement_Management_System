@@ -70,6 +70,7 @@ class AttendanceControllerWebMvcTest {
     @Test
     void adminEndpoints_enforceAdminRoleAndValidatePayloads() throws Exception {
         mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(2L, "branch.cse@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
         mockBearerAuth(20L, "hr@company.com", UserRole.COMPANY, "company-token");
 
@@ -79,17 +80,17 @@ class AttendanceControllerWebMvcTest {
                 .status(AttendanceStatus.PRESENT)
                 .build();
 
-        when(attendanceService.markAttendance(eq(1L), any())).thenReturn(sample);
-        when(attendanceService.markBulkAttendance(eq(1L), any()))
+        when(attendanceService.markAttendance(any(), any())).thenReturn(sample);
+        when(attendanceService.markBulkAttendance(any(), any()))
                 .thenReturn(BulkAttendanceResponse.builder().driveId(10L).totalMarked(1).records(List.of(sample)).build());
-        when(attendanceService.listAttendanceForAdmin(any(), any(), any(), any(), any(), any(), any()))
+        when(attendanceService.listAttendanceForAdmin(any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of(sample))));
-        when(attendanceService.getAttendanceForAdmin(5L)).thenReturn(sample);
-        when(attendanceService.updateAttendance(eq(1L), eq(5L), any())).thenReturn(sample);
-        doNothing().when(attendanceService).deleteAttendance(5L);
-        when(attendanceService.listDriveAttendance(eq(10L), any(), any()))
+        when(attendanceService.getAttendanceForAdmin(any(), eq(5L))).thenReturn(sample);
+        when(attendanceService.updateAttendance(any(), eq(5L), any())).thenReturn(sample);
+        doNothing().when(attendanceService).deleteAttendance(eq(1L), eq(5L));
+        when(attendanceService.listDriveAttendance(any(), eq(10L), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of(sample))));
-        when(attendanceService.getDriveAttendanceSummary(10L))
+        when(attendanceService.getDriveAttendanceSummary(any(), eq(10L), any()))
                 .thenReturn(DriveAttendanceSummaryResponse.builder()
                         .driveId(10L).totalApplicants(2).totalMarked(1).totalPresent(1).totalAbsent(0)
                         .unmarkedCount(1).attendanceCompletionPercentage(new BigDecimal("50.00"))
@@ -164,10 +165,16 @@ class AttendanceControllerWebMvcTest {
         mockMvc.perform(delete("/api/v1/attendance/5")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
                 .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/attendance/5")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/v1/attendance/drives/10/summary")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.unmarkedCount").value(1));
+        mockMvc.perform(get("/api/v1/attendance")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk());
 
         // Bean validation failure
         mockMvc.perform(post("/api/v1/attendance")

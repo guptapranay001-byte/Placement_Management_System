@@ -1,8 +1,11 @@
 package com.placement.notification.service;
 
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.service.UserAccountLookupService;
+import com.placement.security.AdminScope;
+import com.placement.security.BranchAccessService;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
@@ -79,6 +82,7 @@ public class NotificationService {
     private final NotificationMapper notificationMapper;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
+    private final BranchAccessService branchAccessService;
 
     // --- Authenticated User Operations ---
 
@@ -145,10 +149,26 @@ public class NotificationService {
 
     @Transactional
     public AnnouncementResponse createAnnouncement(Long adminUserId, CreateAnnouncementRequest request) {
+        AdminScope scope = branchAccessService.requireAdminScope(adminUserId);
+        String effectiveBranchCode = branchAccessService.resolveBranchFilter(scope, request.getBranch());
+        DepartmentBranch effectiveBranch = effectiveBranchCode != null
+                ? DepartmentBranch.fromCode(effectiveBranchCode).orElse(null)
+                : null;
+
         boolean hasRoles = request.getRecipientRoles() != null && !request.getRecipientRoles().isEmpty();
         boolean hasUsers = request.getRecipientUserIds() != null && !request.getRecipientUserIds().isEmpty();
         if (!hasRoles && !hasUsers) {
             throw new BadRequestException("Specify at least one recipient role or specific recipient user ID");
+        }
+
+        if (scope.isBranchAdmin() && hasRoles) {
+            for (UserRole role : request.getRecipientRoles()) {
+                if (role != UserRole.STUDENT) {
+                    throw new ForbiddenOperationException(
+                            "Branch admins can only target STUDENT recipients in their assigned branch"
+                    );
+                }
+            }
         }
 
         NotificationType type = request.getNotificationType() != null
@@ -165,12 +185,32 @@ public class NotificationService {
 
         Map<Long, User> recipientsById = new LinkedHashMap<>();
         if (hasRoles) {
-            for (User user : userAccountLookupService.findEnabledUsersByRoles(request.getRecipientRoles())) {
-                recipientsById.putIfAbsent(user.getId(), user);
+            if (effectiveBranch != null) {
+                for (UserRole role : request.getRecipientRoles()) {
+                    for (User user : userAccountLookupService.findEnabledUsersByRoleAndBranch(role, effectiveBranch)) {
+                        recipientsById.putIfAbsent(user.getId(), user);
+                    }
+                }
+            } else {
+                for (User user : userAccountLookupService.findEnabledUsersByRoles(request.getRecipientRoles())) {
+                    recipientsById.putIfAbsent(user.getId(), user);
+                }
             }
         }
         if (hasUsers) {
             for (User user : userAccountLookupService.getRequiredEnabledUsersByIds(request.getRecipientUserIds())) {
+                if (scope.isBranchAdmin()) {
+                    if (user.getRole() != UserRole.STUDENT || user.getBranch() != scope.assignedBranch()) {
+                        throw new ForbiddenOperationException(
+                                "Branch admins can only send announcements to students in their assigned branch"
+                        );
+                    }
+                } else if (effectiveBranch != null && user.getBranch() != effectiveBranch) {
+                    throw new BadRequestException(
+                            "Selected recipient user id " + user.getId()
+                                    + " does not belong to branch " + effectiveBranch.getCode()
+                    );
+                }
                 recipientsById.putIfAbsent(user.getId(), user);
             }
         }
@@ -183,7 +223,7 @@ public class NotificationService {
         announcement.setTitle(request.getTitle().trim());
         announcement.setMessage(request.getMessage().trim());
         announcement.setNotificationType(type);
-        announcement.setTargetRoles(formatTargetRoles(request.getRecipientRoles(), hasUsers));
+        announcement.setTargetRoles(formatTargetRoles(request.getRecipientRoles(), hasUsers, effectiveBranch));
         announcement.setActionUrl(sanitizedActionUrl);
         announcement.setRecipientCount(recipientsById.size());
         announcement.setCreatedAt(now());
@@ -226,8 +266,58 @@ public class NotificationService {
         return notificationMapper.toAnnouncementResponse(savedAnnouncement);
     }
 
+    @Transactional
+    public AnnouncementResponse updateAnnouncement(
+            Long adminUserId,
+            Long announcementId,
+            UpdateAnnouncementRequest request
+    ) {
+        AdminScope scope = branchAccessService.requireAdminScope(adminUserId);
+        NotificationAnnouncement announcement = announcementRepository.findDetailedById(announcementId)
+                .orElseThrow(() -> new ResourceNotFoundException("Announcement not found with id: " + announcementId));
+        assertCanManageAnnouncement(scope, announcement);
+
+        NotificationType type = request.getNotificationType() != null
+                ? request.getNotificationType()
+                : announcement.getNotificationType();
+        if (!ALLOWED_ANNOUNCEMENT_TYPES.contains(type)) {
+            throw new BadRequestException(
+                    "Invalid announcement notificationType. Allowed values: PLACEMENT_ANNOUNCEMENT, GENERAL_ANNOUNCEMENT, SYSTEM_NOTIFICATION"
+            );
+        }
+
+        String sanitizedActionUrl = normalizeAndValidateActionUrl(request.getActionUrl());
+        String trimmedTitle = request.getTitle().trim();
+        String trimmedMessage = request.getMessage().trim();
+        LocalDateTime updatedAt = now();
+
+        announcement.setTitle(trimmedTitle);
+        announcement.setMessage(trimmedMessage);
+        announcement.setNotificationType(type);
+        announcement.setActionUrl(sanitizedActionUrl);
+
+        NotificationAnnouncement saved = announcementRepository.saveAndFlush(announcement);
+        notificationRepository.updateAnnouncementNotifications(
+                saved.getId(), trimmedTitle, trimmedMessage, type, sanitizedActionUrl, updatedAt
+        );
+        return notificationMapper.toAnnouncementResponse(saved);
+    }
+
+    @Transactional
+    public void deleteAnnouncement(Long adminUserId, Long announcementId) {
+        AdminScope scope = branchAccessService.requireAdminScope(adminUserId);
+        NotificationAnnouncement announcement = announcementRepository.findDetailedById(announcementId)
+                .orElseThrow(() -> new ResourceNotFoundException("Announcement not found with id: " + announcementId));
+        assertCanManageAnnouncement(scope, announcement);
+
+        notificationRepository.deleteAllByAnnouncementId(announcement.getId());
+        announcementRepository.delete(announcement);
+        announcementRepository.flush();
+    }
+
     @Transactional(readOnly = true)
     public PagedResponse<AdminNotificationResponse> listAllNotificationsForAdmin(
+            Long actingUserId,
             Long recipientUserId,
             UserRole recipientRole,
             NotificationType notificationType,
@@ -237,6 +327,7 @@ public class NotificationService {
             String search,
             Pageable pageable
     ) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         validateSort(pageable, ALLOWED_NOTIFICATION_SORT_PROPERTIES, ALLOWED_NOTIFICATION_SORT_LIST);
         validateDateRange(dateFrom, dateTo);
         Specification<Notification> spec = NotificationSpecifications.filterForAdmin(
@@ -248,10 +339,19 @@ public class NotificationService {
     }
 
     @Transactional(readOnly = true)
-    public PagedResponse<AnnouncementResponse> listAnnouncementsForAdmin(Pageable pageable) {
+    public PagedResponse<AnnouncementResponse> listAnnouncementsForAdmin(Long actingUserId, Pageable pageable) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         validateSort(pageable, ALLOWED_ANNOUNCEMENT_SORT_PROPERTIES, ALLOWED_ANNOUNCEMENT_SORT_LIST);
-        Page<AnnouncementResponse> page = announcementRepository.findAll(pageable)
-                .map(notificationMapper::toAnnouncementResponse);
+        Page<AnnouncementResponse> page;
+        if (scope.isBranchAdmin()) {
+            String token = branchToken(scope.assignedBranch());
+            page = announcementRepository.findByTargetRoleToken(
+                    token, token + ",%", "%," + token, "%," + token + ",%", pageable
+            ).map(notificationMapper::toAnnouncementResponse);
+        } else {
+            page = announcementRepository.findAll(pageable)
+                    .map(notificationMapper::toAnnouncementResponse);
+        }
         return PagedResponse.from(page);
     }
 
@@ -290,7 +390,10 @@ public class NotificationService {
 
         NotificationDeliveryItem adminTemplate = event.getAdminTemplate();
         if (adminTemplate != null) {
-            List<User> admins = userAccountLookupService.findEnabledUsersByRoles(List.of(UserRole.SUPER_ADMIN));
+            Set<DepartmentBranch> adminBranches = event.getAdminBranches();
+            List<User> admins = (adminBranches == null || adminBranches.isEmpty())
+                    ? userAccountLookupService.findEnabledUsersByRoles(List.of(UserRole.SUPER_ADMIN))
+                    : userAccountLookupService.findEnabledAdminsForBranches(adminBranches);
             for (User admin : admins) {
                 if (!seenUserIds.add(admin.getId())) {
                     continue;
@@ -405,7 +508,7 @@ public class NotificationService {
         return trimmed;
     }
 
-    private String formatTargetRoles(Set<UserRole> roles, boolean hasTargetedUsers) {
+    private String formatTargetRoles(Set<UserRole> roles, boolean hasTargetedUsers, DepartmentBranch branch) {
         List<String> parts = new ArrayList<>();
         if (roles != null && !roles.isEmpty()) {
             roles.stream()
@@ -416,7 +519,31 @@ public class NotificationService {
         if (hasTargetedUsers) {
             parts.add("TARGETED_USERS");
         }
+        if (branch != null) {
+            parts.add(branchToken(branch));
+        }
         return parts.stream().collect(Collectors.joining(","));
+    }
+
+    private String branchToken(DepartmentBranch branch) {
+        return "BRANCH:" + branch.getCode();
+    }
+
+    private void assertCanManageAnnouncement(AdminScope scope, NotificationAnnouncement announcement) {
+        if (scope.isSuperAdmin()) {
+            return;
+        }
+        String expectedToken = branchToken(scope.assignedBranch());
+        String targetRoles = announcement.getTargetRoles();
+        boolean matchesBranch = StringUtils.hasText(targetRoles)
+                && Arrays.stream(targetRoles.split(","))
+                .map(String::trim)
+                .anyMatch(expectedToken::equals);
+        if (!matchesBranch) {
+            throw new ForbiddenOperationException(
+                    "Access denied: announcement does not belong to your assigned department branch"
+            );
+        }
     }
 
     private LocalDateTime now() {

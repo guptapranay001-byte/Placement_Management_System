@@ -16,6 +16,9 @@ import com.placement.notification.event.NotificationDeliveryItem;
 import com.placement.notification.event.PlacementNotificationEvent;
 import com.placement.notification.repository.NotificationAnnouncementRepository;
 import com.placement.notification.repository.NotificationRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -52,6 +55,8 @@ class NotificationServiceTest {
     private UserAccountLookupService userAccountLookupService;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
 
     private NotificationService notificationService;
     private User studentUser;
@@ -66,8 +71,11 @@ class NotificationServiceTest {
                 userAccountLookupService,
                 new NotificationMapper(),
                 eventPublisher,
-                FIXED_CLOCK
+                FIXED_CLOCK,
+                new BranchAccessService(adminScopeResolver)
         );
+        lenient().when(adminScopeResolver.resolveForUser(1L))
+                .thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
 
         studentUser = buildUser(10L, "Ishita Verma", "ishita@college.edu", UserRole.STUDENT);
         otherUser = buildUser(11L, "Rohan Kapoor", "rohan@college.edu", UserRole.STUDENT);

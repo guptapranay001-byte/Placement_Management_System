@@ -7,6 +7,8 @@ import com.placement.common.response.ApiResponse;
 import com.placement.common.response.PagedResponse;
 import com.placement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/admin/users")
 @PreAuthorize("hasRole('SUPER_ADMIN')")
 @RequiredArgsConstructor
+@SecurityRequirement(name = "bearerAuth")
 @Tag(name = "Admin Management", description = "SUPER_ADMIN endpoints for managing BRANCH_ADMIN accounts")
 public class AdminUserController {
 
@@ -34,6 +37,13 @@ public class AdminUserController {
 
     @PostMapping("/branch-admins")
     @Operation(summary = "Super Admin: create a department BRANCH_ADMIN account")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "Branch admin created successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed or invalid department branch"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Email already registered")
+    })
     public ResponseEntity<ApiResponse<AdminUserResponse>> createBranchAdmin(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateBranchAdminRequest request
@@ -45,6 +55,12 @@ public class AdminUserController {
 
     @GetMapping
     @Operation(summary = "Super Admin: list admin accounts with pagination and optional filters")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Admin accounts fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid filter or sort parameter"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required")
+    })
     public ResponseEntity<ApiResponse<PagedResponse<AdminUserResponse>>> listAdminUsers(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) UserRole role,
@@ -62,6 +78,12 @@ public class AdminUserController {
 
     @GetMapping("/{userId}")
     @Operation(summary = "Super Admin: fetch an admin account by ID")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Admin account fetched successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Admin account not found")
+    })
     public ResponseEntity<ApiResponse<AdminUserResponse>> getAdminUserById(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long userId
@@ -72,6 +94,14 @@ public class AdminUserController {
 
     @PutMapping("/{userId}")
     @Operation(summary = "Super Admin: update a BRANCH_ADMIN account's profile and branch assignment")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Branch admin updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required, role escalation disallowed, or target account is not a BRANCH_ADMIN"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Admin account not found"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Email already registered")
+    })
     public ResponseEntity<ApiResponse<AdminUserResponse>> updateBranchAdmin(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long userId,
@@ -83,6 +113,13 @@ public class AdminUserController {
 
     @PatchMapping("/{userId}/branch")
     @Operation(summary = "Super Admin: reassign a BRANCH_ADMIN account's department branch")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Branch admin department updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed or invalid branch"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required or target account is a SUPER_ADMIN"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Admin account not found")
+    })
     public ResponseEntity<ApiResponse<AdminUserResponse>> changeBranch(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long userId,
@@ -94,6 +131,13 @@ public class AdminUserController {
 
     @PatchMapping("/{userId}/status")
     @Operation(summary = "Super Admin: enable or disable an admin account")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Admin account status updated successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Super Admin access required, self-disable disallowed, or cannot disable the last enabled SUPER_ADMIN"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Admin account not found")
+    })
     public ResponseEntity<ApiResponse<AdminUserResponse>> updateStatus(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long userId,

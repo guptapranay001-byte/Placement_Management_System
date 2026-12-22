@@ -458,8 +458,9 @@ class NotificationModuleIntegrationTest {
         long appId = applyToDrive(studentToken, driveId);
         Application app = transactionTemplate.execute(s -> {
             Application loaded = applicationRepository.findDetailedById(appId).orElseThrow();
-            loaded.getStudent().getUser().getId();
-            loaded.getDrive().getCompany().getUser().getId();
+            loaded.getStudent().getUser().getFullName();
+            loaded.getStudent().getUser().getBranch();
+            loaded.getDrive().getCompany().getUser().getFullName();
             return loaded;
         });
 
@@ -473,12 +474,13 @@ class NotificationModuleIntegrationTest {
         })).isInstanceOf(IllegalStateException.class);
         assertThat(notificationRepository.count()).isEqualTo(countBeforeSimulatedFailure);
 
-        // Duplicate event prevention: invoking recordEventNotifications twice creates notification only once
+        // Duplicate event prevention: invoking recordEventNotifications twice creates notifications only once
         var firstEmails = notificationService.recordEventNotifications(syntheticEvent);
         var secondEmails = notificationService.recordEventNotifications(syntheticEvent);
-        assertThat(firstEmails).hasSize(1);
+        // Student + Company + Super Admin all notified on SHORTLISTED
+        assertThat(firstEmails).hasSize(3);
         assertThat(secondEmails).isEmpty();
-        assertThat(notificationRepository.count()).isEqualTo(countBeforeSimulatedFailure + 1);
+        assertThat(notificationRepository.count()).isEqualTo(countBeforeSimulatedFailure + 3);
     }
 
     private void assertUserHasNotification(Long userId, NotificationType type) {

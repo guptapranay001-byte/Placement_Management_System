@@ -16,6 +16,7 @@ public class ApplicationAnalyticsResponse {
     private final long rejected;
     private final long selected;
     private final long withdrawn;
+    private final long cancelled;
     private final List<BranchBreakdown> branchBreakdown;
     private final List<CompanyBreakdown> companyBreakdown;
 
@@ -28,6 +29,7 @@ public class ApplicationAnalyticsResponse {
         private final long selected;
         private final long rejected;
         private final long withdrawn;
+        private final long cancelled;
     }
 
     @Getter
@@ -40,5 +42,6 @@ public class ApplicationAnalyticsResponse {
         private final long selected;
         private final long rejected;
         private final long withdrawn;
+        private final long cancelled;
     }
 }

@@ -282,7 +282,8 @@ class CompanyModuleIntegrationTest {
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(disabledLogin)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid email or password"));
 
         // Re-enable Alpha account -> login succeeds again
         CompanyAccountStatusRequest enableReq = new CompanyAccountStatusRequest();

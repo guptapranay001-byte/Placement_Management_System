@@ -11,6 +11,8 @@ import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.repository.CompanyRepository;
+import com.placement.interview.repository.InterviewRepository;
+import com.placement.offer.repository.OfferRepository;
 import com.placement.placement.dto.*;
 import com.placement.placement.entity.*;
 import com.placement.placement.repository.PlacementDriveRepository;
@@ -28,6 +30,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -35,6 +38,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -58,6 +62,12 @@ class PlacementDriveServiceTest {
     private AdminScopeResolver adminScopeResolver;
     @Mock
     private ApplicationRepository applicationRepository;
+    @Mock
+    private InterviewRepository interviewRepository;
+    @Mock
+    private OfferRepository offerRepository;
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     private BranchAccessService branchAccessService;
     private PlacementDriveMapper driveMapper;
@@ -80,7 +90,11 @@ class PlacementDriveServiceTest {
                 driveMapper,
                 eligibilityCalculator,
                 branchAccessService,
-                applicationRepository
+                applicationRepository,
+                interviewRepository,
+                offerRepository,
+                eventPublisher,
+                Clock.systemDefaultZone()
         );
         superScope = new AdminScope(1L, UserRole.SUPER_ADMIN, null);
         cseBranchScope = new AdminScope(2L, UserRole.BRANCH_ADMIN, DepartmentBranch.CSE);
@@ -297,8 +311,31 @@ class PlacementDriveServiceTest {
 
     @Test
     void closureScheduler_callsServiceAndHandlesExceptionSafely() {
-        when(driveRepository.closeExpiredOpenDrives(any(LocalDateTime.class))).thenReturn(2);
+        PlacementDrive expired1 = new PlacementDrive();
+        expired1.setId(501L);
+        expired1.setCompany(verifiedCompany);
+        expired1.setJobTitle("Backend Engineer");
+        expired1.setEligibleBranches(Set.of("CSE"));
+        expired1.setStatus(DriveStatus.OPEN);
+        expired1.setApplicationClosingDate(LocalDateTime.now().minusMinutes(10));
+
+        PlacementDrive expired2 = new PlacementDrive();
+        expired2.setId(502L);
+        expired2.setCompany(verifiedCompany);
+        expired2.setJobTitle("Data Analyst");
+        expired2.setEligibleBranches(Set.of("IT"));
+        expired2.setStatus(DriveStatus.OPEN);
+        expired2.setApplicationClosingDate(LocalDateTime.now().minusMinutes(5));
+
+        when(driveRepository.findExpiredOpenDriveIds(any(LocalDateTime.class))).thenReturn(List.of(501L, 502L));
+        when(driveRepository.lockById(501L)).thenReturn(Optional.of(expired1));
+        when(driveRepository.lockById(502L)).thenReturn(Optional.of(expired2));
+        when(driveRepository.findDetailedById(501L)).thenReturn(Optional.of(expired1));
+        when(driveRepository.findDetailedById(502L)).thenReturn(Optional.of(expired2));
+        when(driveRepository.saveAndFlush(any(PlacementDrive.class))).thenAnswer(inv -> inv.getArgument(0));
+
         assertThat(driveService.closeExpiredOpenDrives()).isEqualTo(2);
+        verify(eventPublisher, times(2)).publishEvent(any(Object.class));
 
         PlacementDriveService failingService = mock(PlacementDriveService.class);
         when(failingService.closeExpiredOpenDrives()).thenThrow(new RuntimeException("DB timeout"));

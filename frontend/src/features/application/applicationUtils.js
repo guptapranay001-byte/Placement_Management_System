@@ -5,6 +5,7 @@ export const SUPPORTED_APPLICATION_STATUSES = Object.freeze([
   'SELECTED',
   'REJECTED',
   'WITHDRAWN',
+  'CANCELLED',
 ]);
 
 export const APPLICATION_STATUS_OPTIONS = [
@@ -15,6 +16,7 @@ export const APPLICATION_STATUS_OPTIONS = [
   { value: 'SELECTED', label: 'Selected' },
   { value: 'REJECTED', label: 'Rejected' },
   { value: 'WITHDRAWN', label: 'Withdrawn' },
+  { value: 'CANCELLED', label: 'Cancelled' },
 ];
 
 const WITHDRAWABLE_STATUSES = new Set(['APPLIED', 'UNDER_REVIEW', 'SHORTLISTED']);
@@ -31,6 +33,8 @@ export function getWithdrawRestrictionMessage(status) {
       return 'Rejected applications cannot be withdrawn.';
     case 'WITHDRAWN':
       return 'This application has already been withdrawn.';
+    case 'CANCELLED':
+      return 'Cancelled applications cannot be withdrawn.';
     default:
       return '';
   }
@@ -50,6 +54,8 @@ export function getApplicationNextStep(status) {
       return 'This application was not selected to advance further.';
     case 'WITHDRAWN':
       return 'Withdrawn by you. Withdrawn applications cannot be reopened.';
+    case 'CANCELLED':
+      return 'Cancelled because the placement drive was cancelled. This application cannot proceed further.';
     default:
       return '';
   }

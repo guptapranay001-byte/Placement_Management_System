@@ -5,11 +5,15 @@ import com.placement.auth.dto.LoginRequest;
 import com.placement.auth.dto.ResendOtpRequest;
 import com.placement.auth.dto.VerifyEmailRequest;
 import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.UserRole;
 import com.placement.common.exception.BadRequestException;
 import com.placement.dashboard.dto.AnalyticsFilter;
 import com.placement.dashboard.dto.PlacementAnalyticsResponse;
 import com.placement.dashboard.repository.AnalyticsQueryRepository;
 import com.placement.dashboard.service.AnalyticsService;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.student.dto.AcademicDetailsDto;
 import com.placement.student.dto.CertificationDto;
 import com.placement.student.dto.StudentProfileRequest;
@@ -44,6 +48,8 @@ class Pt012ValidationAndAnalyticsTest {
 
     @Mock
     private AnalyticsQueryRepository analyticsQueryRepository;
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
 
     @BeforeAll
     static void setUpValidator() {
@@ -60,23 +66,25 @@ class Pt012ValidationAndAnalyticsTest {
 
     @Test
     void analyticsService_rejectsInvalidAndAiBranch_andAcceptsOfficialBranches() {
-        AnalyticsService service = new AnalyticsService(analyticsQueryRepository);
+        AnalyticsService service = new AnalyticsService(analyticsQueryRepository, new BranchAccessService(adminScopeResolver));
+        when(adminScopeResolver.resolveForUser(1L))
+                .thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
         when(analyticsQueryRepository.fetchPlacementGroupedByBranch(any())).thenReturn(List.of());
         when(analyticsQueryRepository.fetchPlacementGroupedByGraduationYear(any())).thenReturn(List.of());
 
         for (String validCode : List.of("cse", "IT", "CSAI", "ME", "CE", "EE", "AIDS", "ECE")) {
             PlacementAnalyticsResponse response = service.getPlacementAnalytics(
-                    new AnalyticsFilter(null, validCode, null, null, null, null)
+                    1L, new AnalyticsFilter(null, validCode, null, null, null, null)
             );
             assertThat(response).isNotNull();
         }
 
         assertThatThrownBy(() -> service.getPlacementAnalytics(
-                new AnalyticsFilter(null, "AI", null, null, null, null)
+                1L, new AnalyticsFilter(null, "AI", null, null, null, null)
         )).isInstanceOf(BadRequestException.class);
 
         assertThatThrownBy(() -> service.getPlacementAnalytics(
-                new AnalyticsFilter(null, "INVALID_BRANCH", null, null, null, null)
+                1L, new AnalyticsFilter(null, "INVALID_BRANCH", null, null, null, null)
         )).isInstanceOf(BadRequestException.class);
     }
 

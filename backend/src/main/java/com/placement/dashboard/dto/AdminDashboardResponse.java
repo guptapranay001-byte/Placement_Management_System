@@ -59,6 +59,7 @@ public class AdminDashboardResponse {
         private final long rejected;
         private final long selected;
         private final long withdrawn;
+        private final long cancelled;
     }
 
     @Getter

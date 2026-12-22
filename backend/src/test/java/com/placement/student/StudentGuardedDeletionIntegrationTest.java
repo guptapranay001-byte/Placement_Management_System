@@ -270,7 +270,8 @@ class StudentGuardedDeletionIntegrationTest {
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(disabledLogin)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid email or password"));
 
         // Disabled user must never appear in unprofiled student lookup
         mockMvc.perform(get("/api/v1/students/unprofiled-users")

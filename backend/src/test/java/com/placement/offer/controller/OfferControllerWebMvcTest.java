@@ -35,6 +35,8 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -79,17 +81,18 @@ class OfferControllerWebMvcTest {
     @Test
     void adminEndpoints_enforceAdminRole() throws Exception {
         mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(2L, "branch.cse@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
         mockBearerAuth(20L, "hr@company.com", UserRole.COMPANY, "company-token");
 
         OfferResponse draft = OfferResponse.builder().id(10L).status(OfferStatus.DRAFT).build();
-        when(offerService.createOfferByAdmin(any())).thenReturn(draft);
-        when(offerService.listOffersForAdmin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        when(offerService.createOfferByAdmin(eq(1L), any())).thenReturn(draft);
+        when(offerService.listOffersForAdmin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of())));
-        when(offerService.getOfferForAdmin(10L)).thenReturn(draft);
-        when(offerService.updateDraftOfferByAdmin(eq(10L), any())).thenReturn(draft);
-        when(offerService.releaseOfferByAdmin(10L)).thenReturn(OfferResponse.builder().id(10L).status(OfferStatus.PENDING).build());
-        when(offerService.withdrawOfferByAdmin(eq(10L), any())).thenReturn(OfferResponse.builder().id(10L).status(OfferStatus.WITHDRAWN).build());
+        when(offerService.getOfferForAdmin(any(), eq(10L))).thenReturn(draft);
+        when(offerService.updateDraftOfferByAdmin(eq(1L), eq(10L), any())).thenReturn(draft);
+        when(offerService.releaseOfferByAdmin(eq(1L), eq(10L))).thenReturn(OfferResponse.builder().id(10L).status(OfferStatus.PENDING).build());
+        when(offerService.withdrawOfferByAdmin(eq(1L), eq(10L), any())).thenReturn(OfferResponse.builder().id(10L).status(OfferStatus.WITHDRAWN).build());
 
         mockMvc.perform(post("/api/v1/offers")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token")
@@ -102,8 +105,16 @@ class OfferControllerWebMvcTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(get("/api/v1/offers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isOk());
+
         mockMvc.perform(get("/api/v1/offers/10")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/offers/10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(put("/api/v1/offers/10")
@@ -127,6 +138,30 @@ class OfferControllerWebMvcTest {
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/v1/offers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(buildCreateRequest())))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/v1/offers/10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(buildCreateRequest())))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/v1/offers/10/release")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/v1/offers/10/withdraw")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/offers/10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/offers")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer student-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(buildCreateRequest())))
@@ -141,6 +176,8 @@ class OfferControllerWebMvcTest {
 
     @Test
     void companyEndpoints_enforceCompanyRoleAndUploadDownload() throws Exception {
+        mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(2L, "branch@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(20L, "hr@company.com", UserRole.COMPANY, "company-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
 
@@ -151,6 +188,9 @@ class OfferControllerWebMvcTest {
         when(offerService.getOfferForCompany(20L, 11L)).thenReturn(offer);
         when(offerService.getOfferForCompany(20L, 99L)).thenThrow(new ForbiddenOperationException("Not owner"));
         when(offerService.uploadOfferLetterByCompany(eq(20L), eq(11L), any())).thenReturn(offer);
+        doThrow(new ForbiddenOperationException("Not owner")).when(offerService).deleteDraftOfferByCompany(20L, 99L);
+        doThrow(new com.placement.common.exception.BadRequestException("Only DRAFT offers can be deleted"))
+                .when(offerService).deleteDraftOfferByCompany(20L, 12L);
 
         mockMvc.perform(post("/api/v1/offers/company")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer company-token")
@@ -176,8 +216,34 @@ class OfferControllerWebMvcTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(delete("/api/v1/offers/company/11")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+        verify(offerService).deleteDraftOfferByCompany(20L, 11L);
+
+        mockMvc.perform(delete("/api/v1/offers/company/99")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/offers/company/12")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer company-token"))
+                .andExpect(status().isBadRequest());
+
         mockMvc.perform(get("/api/v1/offers/company")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/offers/company/11")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer student-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/offers/company/11")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/offers/company/11")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
                 .andExpect(status().isForbidden());
     }
 

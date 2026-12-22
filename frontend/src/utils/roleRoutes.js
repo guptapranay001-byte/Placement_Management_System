@@ -67,6 +67,26 @@ export function canManageDrivesRole(role) {
   return isSuperAdminRole(role);
 }
 
+export function canManageOffersRole(role) {
+  return isSuperAdminRole(role);
+}
+
+export function canDeleteInterviewsRole(role) {
+  return isSuperAdminRole(role);
+}
+
+export function canDeleteAttendanceRole(role) {
+  return isSuperAdminRole(role);
+}
+
+export function canViewCompanyDirectoryRole(role) {
+  return isSuperAdminRole(role);
+}
+
+export function canViewSystemNotificationLogRole(role) {
+  return isSuperAdminRole(role);
+}
+
 export const ADMIN_SIDEBAR_NAV_BY_ROLE = Object.freeze({
   SUPER_ADMIN: Object.freeze([
     { label: 'Dashboard', to: '/admin/dashboard' },
@@ -86,7 +106,13 @@ export const ADMIN_SIDEBAR_NAV_BY_ROLE = Object.freeze({
     { label: 'Dashboard', to: '/admin/dashboard' },
     { label: 'Manage Students', to: '/admin/students' },
     { label: 'Manage Drives', to: '/admin/drives' },
+    { label: 'Applications', to: '/admin/applications' },
+    { label: 'Interviews', to: '/admin/interviews' },
+    { label: 'Offers', to: '/admin/offers' },
+    { label: 'Attendance', to: '/admin/attendance' },
+    { label: 'Announcements', to: '/admin/announcements' },
     { label: 'Notifications', to: '/admin/notifications' },
+    { label: 'Reports', to: '/admin/reports' },
   ]),
 });
 

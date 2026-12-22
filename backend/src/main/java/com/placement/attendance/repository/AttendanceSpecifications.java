@@ -8,6 +8,7 @@ import org.springframework.data.jpa.domain.Specification;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Reusable JPA Specifications for filtered admin attendance lists, drive rosters, and student history.
@@ -24,6 +25,18 @@ public final class AttendanceSpecifications {
             AttendanceStatus status,
             LocalDateTime dateFrom,
             LocalDateTime dateTo
+    ) {
+        return filterForAdmin(driveId, applicationId, studentId, status, dateFrom, dateTo, null);
+    }
+
+    public static Specification<Attendance> filterForAdmin(
+            Long driveId,
+            Long applicationId,
+            Long studentId,
+            AttendanceStatus status,
+            LocalDateTime dateFrom,
+            LocalDateTime dateTo,
+            String branch
     ) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -45,15 +58,25 @@ public final class AttendanceSpecifications {
             if (dateTo != null) {
                 predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), dateTo));
             }
+            if (branch != null && !branch.isBlank()) {
+                predicates.add(cb.equal(
+                        root.get("application").get("student").get("branch"),
+                        branch.trim().toUpperCase(Locale.ROOT)
+                ));
+            }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
     }
 
     public static Specification<Attendance> forDrive(Long driveId, AttendanceStatus status) {
-        return filterForAdmin(driveId, null, null, status, null, null);
+        return filterForAdmin(driveId, null, null, status, null, null, null);
+    }
+
+    public static Specification<Attendance> forDrive(Long driveId, AttendanceStatus status, String branch) {
+        return filterForAdmin(driveId, null, null, status, null, null, branch);
     }
 
     public static Specification<Attendance> forStudent(Long studentId, Long driveId, AttendanceStatus status) {
-        return filterForAdmin(driveId, null, studentId, status, null, null);
+        return filterForAdmin(driveId, null, studentId, status, null, null, null);
     }
 }

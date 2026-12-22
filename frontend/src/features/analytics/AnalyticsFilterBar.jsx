@@ -8,6 +8,8 @@ export function AnalyticsFilterBar({
   companyOptions = [],
   driveOptions = [],
   loading = false,
+  isBranchAdmin = false,
+  lockedBranchLabel = '',
   onChangeFilter,
   onApply,
   onReset,
@@ -63,35 +65,43 @@ export function AnalyticsFilterBar({
           <label className="block text-xs font-medium text-slate-600">
             Department / Branch
           </label>
-          <select
-            value={filters.branch}
-            onChange={(e) => onChangeFilter('branch', e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-          >
-            <option value="">All Branches</option>
-            {branchOptions.map((branch) => (
-              <option key={branch} value={branch}>
-                {branch}
-              </option>
-            ))}
-          </select>
+          {isBranchAdmin ? (
+            <div className="mt-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
+              {lockedBranchLabel || 'Assigned Branch'}
+            </div>
+          ) : (
+            <select
+              value={filters.branch}
+              onChange={(e) => onChangeFilter('branch', e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">All Branches</option>
+              {branchOptions.map((branch) => (
+                <option key={branch} value={branch}>
+                  {branch}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600">Company</label>
-          <select
-            value={filters.companyId}
-            onChange={(e) => onChangeFilter('companyId', e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-          >
-            <option value="">All Companies</option>
-            {companyOptions.map((co) => (
-              <option key={co.id} value={String(co.id)}>
-                {co.companyName}
-              </option>
-            ))}
-          </select>
-        </div>
+        {!isBranchAdmin && (
+          <div>
+            <label className="block text-xs font-medium text-slate-600">Company</label>
+            <select
+              value={filters.companyId}
+              onChange={(e) => onChangeFilter('companyId', e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">All Companies</option>
+              {companyOptions.map((co) => (
+                <option key={co.id} value={String(co.id)}>
+                  {co.companyName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div>
           <label className="block text-xs font-medium text-slate-600">

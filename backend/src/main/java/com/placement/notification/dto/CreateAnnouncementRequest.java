@@ -35,6 +35,9 @@ public class CreateAnnouncementRequest {
     @Size(max = 500, message = "Recipient user IDs must not exceed 500 entries")
     private Set<Long> recipientUserIds;
 
+    @Size(max = 20, message = "Branch must not exceed 20 characters")
+    private String branch;
+
     @Size(max = 500, message = "Action URL must not exceed 500 characters")
     private String actionUrl;
 }

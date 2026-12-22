@@ -19,8 +19,15 @@ import { applicationService } from '../../services/applicationService';
 import { placementService } from '../../services/placementService';
 import { companyService } from '../../services/companyService';
 import { resumeService } from '../../services/resumeService';
+import { useAuth } from '../../hooks/useAuth';
 import { parseApiError, parseBlobApiError } from '../../utils/apiError';
 import { fetchAllPages } from '../../utils/paginationUtils';
+import {
+  canManageOffersRole,
+  canViewCompanyDirectoryRole,
+  isSuperAdminRole,
+} from '../../utils/roleRoutes';
+import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import { formatDateTime } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { APPLICATION_STATUS_OPTIONS } from '../../features/application/applicationUtils';
@@ -37,6 +44,12 @@ import { ApplicantDetailsModal } from '../../features/company/ApplicantDetailsMo
 const PAGE_SIZE = 10;
 
 export default function AdminApplications() {
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const canViewCompanies = canViewCompanyDirectoryRole(user?.role);
+  const canManageOffers = canManageOffersRole(user?.role);
+  const assignedBranchLabel = user?.branch ? getBranchLabel(user.branch) : 'Assigned Branch';
+
   const [searchParams] = useSearchParams();
   const initialDriveId = searchParams.get('driveId') || '';
 
@@ -77,13 +90,17 @@ export default function AdminApplications() {
   const [actionError, setActionError] = useState('');
 
   const loadDropdownOptions = useCallback(async () => {
+    const drivesPromise = fetchAllPages((pageParams) => placementService.getDrives(pageParams));
+    const companiesPromise = canViewCompanies
+      ? fetchAllPages((pageParams) => companyService.listCompanies(pageParams))
+      : Promise.resolve([]);
     const [drivesRes, companiesRes] = await Promise.allSettled([
-      fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
-      fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
+      drivesPromise,
+      companiesPromise,
     ]);
     setDriveOptions(drivesRes.status === 'fulfilled' ? drivesRes.value || [] : []);
     setCompanyOptions(companiesRes.status === 'fulfilled' ? companiesRes.value || [] : []);
-  }, []);
+  }, [canViewCompanies]);
 
   const loadApplications = useCallback(async () => {
     setLoading(true);
@@ -96,20 +113,23 @@ export default function AdminApplications() {
     };
     if (appliedFilters.status) params.status = appliedFilters.status;
     if (appliedFilters.search.trim()) params.search = appliedFilters.search.trim();
-    if (appliedFilters.branch.trim()) params.branch = appliedFilters.branch.trim();
+    if (isSuperAdmin && appliedFilters.branch.trim()) {
+      params.branch = appliedFilters.branch.trim();
+    }
     if (appliedFilters.graduationYear.trim()) {
       const yr = Number.parseInt(appliedFilters.graduationYear.trim(), 10);
       if (!Number.isNaN(yr)) params.graduationYear = yr;
     }
 
+    const effectiveCompanyId = isSuperAdmin ? appliedFilters.companyId : '';
     const useDriveEndpoint =
       Boolean(appliedFilters.driveId) &&
-      !appliedFilters.companyId &&
+      !effectiveCompanyId &&
       !appliedFilters.studentId;
 
     if (!useDriveEndpoint) {
       if (appliedFilters.driveId) params.driveId = Number(appliedFilters.driveId);
-      if (appliedFilters.companyId) params.companyId = Number(appliedFilters.companyId);
+      if (effectiveCompanyId) params.companyId = Number(effectiveCompanyId);
       if (appliedFilters.studentId.trim()) {
         const sId = Number.parseInt(appliedFilters.studentId.trim(), 10);
         if (!Number.isNaN(sId)) params.studentId = sId;
@@ -141,7 +161,7 @@ export default function AdminApplications() {
     } finally {
       setLoading(false);
     }
-  }, [appliedFilters, page]);
+  }, [appliedFilters, isSuperAdmin, page]);
 
   useEffect(() => {
     loadDropdownOptions();
@@ -248,9 +268,16 @@ export default function AdminApplications() {
                   {pagedApps.totalElements || 0} applications
                 </span>
               )}
+              {!isSuperAdmin && (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  Branch: {assignedBranchLabel}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Monitor applications across all drives and companies, inspect student academic snapshots, and update application stages.
+              {isSuperAdmin
+                ? 'Monitor applications across all drives and companies, inspect student academic snapshots, and update application stages.'
+                : `Review and update applications for students in ${assignedBranchLabel}.`}
             </p>
           </div>
         </div>
@@ -289,23 +316,25 @@ export default function AdminApplications() {
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Company</label>
-              <select
-                value={filters.companyId}
-                onChange={(e) =>
-                  setFilters((prev) => ({ ...prev, companyId: e.target.value }))
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="">All Companies</option>
-                {companyOptions.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.companyName}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {isSuperAdmin && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Company</label>
+                <select
+                  value={filters.companyId}
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, companyId: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">All Companies</option>
+                  {companyOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.companyName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-600">Status</label>
@@ -324,13 +353,19 @@ export default function AdminApplications() {
 
             <div>
               <label className="block text-xs font-medium text-slate-600">Branch</label>
-              <input
-                type="text"
-                placeholder="e.g. CSE"
-                value={filters.branch}
-                onChange={(e) => setFilters((prev) => ({ ...prev, branch: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
+              {isSuperAdmin ? (
+                <input
+                  type="text"
+                  placeholder="e.g. CSE"
+                  value={filters.branch}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, branch: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              ) : (
+                <div className="mt-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700">
+                  {assignedBranchLabel}
+                </div>
+              )}
             </div>
 
             <div>
@@ -485,7 +520,7 @@ export default function AdminApplications() {
                         Interview
                       </Link>
                     )}
-                    {canCreateOfferForApplicationStatus(app.status) && (
+                    {canManageOffers && canCreateOfferForApplicationStatus(app.status) && (
                       <Link
                         to={`/admin/offers?applicationId=${app.id}`}
                         className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
@@ -544,7 +579,7 @@ export default function AdminApplications() {
         }}
         onSubmitStatusUpdate={handleSubmitStatusUpdate}
         interviewBasePath="/admin/interviews"
-        offerBasePath="/admin/offers"
+        offerBasePath={canManageOffers ? '/admin/offers' : null}
         allowResumeDownload
         downloadingResume={downloadingResume}
         onDownloadResume={handleDownloadResume}

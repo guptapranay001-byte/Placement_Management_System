@@ -18,7 +18,10 @@ test('PT-021-02: Reports.jsx loads admin verification summary on mount/refresh o
   const reportsSource = fs.readFileSync(path.join(FRONTEND_ROOT, 'src/pages/admin/Reports.jsx'), 'utf8');
 
   assert.match(reportsSource, /const\s+loadAdminSummary\s*=\s*useCallback\s*\(\s*async\s*\(\)\s*=>/);
-  assert.match(reportsSource, /loadAdminSummary\(\);[\s\S]*Promise\.allSettled\(\[\s*fetchAllPages\(\(pageParams\)\s*=>\s*companyService\.listCompanies/);
+  assert.match(
+    reportsSource,
+    /loadAdminSummary\(\);[\s\S]*const\s+companiesPromise\s*=\s*canViewCompanies[\s\S]*Promise\.allSettled\(\[\s*companiesPromise,/
+  );
 
   // loadAnalyticsSections must NOT invoke dashboardService.getAdminDashboard
   const analyticsSectionMatch = reportsSource.match(

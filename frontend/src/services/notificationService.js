@@ -25,6 +25,14 @@ export const notificationService = {
   createAnnouncement: (payload) =>
     api.post('/notifications/admin/announcements', payload).then((res) => res.data.data),
 
+  updateAnnouncement: (announcementId, payload) =>
+    api
+      .put(`/notifications/admin/announcements/${announcementId}`, payload)
+      .then((res) => res.data.data),
+
+  deleteAnnouncement: (announcementId) =>
+    api.delete(`/notifications/admin/announcements/${announcementId}`).then((res) => res.data),
+
   getAdminNotifications: (params) =>
     api.get('/notifications/admin', { params }).then((res) => res.data.data),
 

@@ -239,9 +239,15 @@ class ResumeServiceTest {
 
         when(studentRepository.findByUserId(100L)).thenReturn(Optional.of(studentA));
         when(resumeRepository.findDetailedById(99L)).thenReturn(Optional.of(otherStudentResume));
+        when(resumeRepository.findDetailedById(999L)).thenReturn(Optional.empty());
 
+        // Foreign and nonexistent version IDs must produce the exact same ResourceNotFoundException (404)
         assertThatThrownBy(() -> resumeService.downloadVersionForStudent(100L, 99L))
-                .isInstanceOf(ForbiddenOperationException.class);
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Resume version not found with id: 99");
+        assertThatThrownBy(() -> resumeService.downloadVersionForStudent(100L, 999L))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Resume version not found with id: 999");
 
         Resume ownMissingFile = new Resume();
         ownMissingFile.setId(50L);

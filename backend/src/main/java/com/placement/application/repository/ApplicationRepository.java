@@ -1,6 +1,7 @@
 package com.placement.application.repository;
 
 import com.placement.application.entity.Application;
+import com.placement.application.entity.ApplicationStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -38,6 +39,20 @@ public interface ApplicationRepository
 
     @Query("select a.student.id from Application a where a.id = :applicationId")
     Optional<Long> findStudentIdById(@Param("applicationId") Long applicationId);
+
+    @Query("select distinct a.student.id from Application a where a.drive.id = :driveId order by a.student.id asc")
+    List<Long> findDistinctStudentIdsByDriveId(@Param("driveId") Long driveId);
+
+    @Query("""
+            select a.id from Application a
+             where a.drive.id = :driveId
+               and a.status in :statuses
+             order by a.id asc
+            """)
+    List<Long> findIdsByDriveIdAndStatusIn(
+            @Param("driveId") Long driveId,
+            @Param("statuses") Collection<ApplicationStatus> statuses
+    );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Application a where a.id = :applicationId")

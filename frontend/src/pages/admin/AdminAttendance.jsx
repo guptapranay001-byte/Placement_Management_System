@@ -15,8 +15,11 @@ import {
 } from 'lucide-react';
 import { attendanceService } from '../../services/attendanceService';
 import { placementService } from '../../services/placementService';
+import { useAuth } from '../../hooks/useAuth';
 import { parseApiError } from '../../utils/apiError';
 import { fetchAllPages } from '../../utils/paginationUtils';
+import { canDeleteAttendanceRole, isSuperAdminRole } from '../../utils/roleRoutes';
+import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import { formatDateTime } from '../../features/placement/driveFormatters';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -30,6 +33,11 @@ import {
 const PAGE_SIZE = 10;
 
 export default function AdminAttendance() {
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const canDeleteAttendance = canDeleteAttendanceRole(user?.role);
+  const assignedBranchLabel = user?.branch ? getBranchLabel(user.branch) : 'Assigned Branch';
+
   const [searchParams] = useSearchParams();
   const initialDriveId = searchParams.get('driveId') || '';
 
@@ -269,9 +277,16 @@ export default function AdminAttendance() {
                   {pagedAttendance.totalElements || 0} records
                 </span>
               )}
+              {!isSuperAdmin && (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  Branch: {assignedBranchLabel}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Track whether registered applicants appeared (PRESENT / ABSENT) for specific company placement drives.
+              {isSuperAdmin
+                ? 'Track whether registered applicants appeared (PRESENT / ABSENT) for specific company placement drives.'
+                : `View, mark, and update placement drive attendance for students in ${assignedBranchLabel}.`}
             </p>
           </div>
 
@@ -518,14 +533,16 @@ export default function AdminAttendance() {
                             <Edit3 className="h-3.5 w-3.5" />
                             Edit
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(rec)}
-                            title="Delete Record"
-                            className="rounded-lg border border-red-200 bg-white p-1.5 text-red-700 hover:bg-red-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {canDeleteAttendance && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(rec)}
+                              title="Delete Record"
+                              className="rounded-lg border border-red-200 bg-white p-1.5 text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -600,22 +617,24 @@ export default function AdminAttendance() {
         onSubmit={handleUpdateRecord}
       />
 
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        title="Delete Attendance Record"
-        description={
-          deleteTarget
-            ? `Delete attendance record (${deleteTarget.status}) for ${deleteTarget.studentName} on ${deleteTarget.jobTitle}?`
-            : ''
-        }
-        confirmLabel="Yes, Delete Record"
-        variant="danger"
-        confirmLoading={submitting}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => {
-          if (!submitting) setDeleteTarget(null);
-        }}
-      />
+      {canDeleteAttendance && (
+        <ConfirmDialog
+          open={Boolean(deleteTarget)}
+          title="Delete Attendance Record"
+          description={
+            deleteTarget
+              ? `Delete attendance record (${deleteTarget.status}) for ${deleteTarget.studentName} on ${deleteTarget.jobTitle}?`
+              : ''
+          }
+          confirmLabel="Yes, Delete Record"
+          variant="danger"
+          confirmLoading={submitting}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => {
+            if (!submitting) setDeleteTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }

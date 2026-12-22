@@ -230,7 +230,7 @@ class InterviewApplicationConcurrencyIntegrationTest {
                 UpdateInterviewStatusRequest cancelReq = new UpdateInterviewStatusRequest();
                 cancelReq.setStatus(InterviewStatus.CANCELLED);
                 cancelReq.setInternalRemarks("Drive postponed");
-                interviewService.updateInterviewStatusByAdmin(interview.getId(), cancelReq);
+                interviewService.updateInterviewStatusByAdmin(fixture.adminUserId(), interview.getId(), cancelReq);
                 lockHeld.countDown();
                 sleepQuietly(150);
             });
@@ -426,7 +426,7 @@ class InterviewApplicationConcurrencyIntegrationTest {
         long appBetaId = applyToDrive(studentToken, betaDriveId);
         notificationRepository.deleteAllInBatch();
 
-        return new TestFixture(acmeUserId, betaUserId, studentUserId, appAcmeId, appBetaId);
+        return new TestFixture(admin.getId(), acmeUserId, betaUserId, studentUserId, appAcmeId, appBetaId);
     }
 
     private String registerAndToken(String fullName, String email, UserRole role) throws Exception {
@@ -584,6 +584,7 @@ class InterviewApplicationConcurrencyIntegrationTest {
     }
 
     private record TestFixture(
+            long adminUserId,
             long acmeUserId,
             long betaUserId,
             long studentUserId,

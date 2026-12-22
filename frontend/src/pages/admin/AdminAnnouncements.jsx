@@ -8,6 +8,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  Edit3,
+  Trash2,
   Users,
   Bell,
   AlertTriangle,
@@ -15,7 +17,14 @@ import {
 } from 'lucide-react';
 import { notificationService } from '../../services/notificationService';
 import { useNotifications } from '../../context/NotificationContext';
+import { useAuth } from '../../hooks/useAuth';
 import { parseApiError } from '../../utils/apiError';
+import {
+  canViewSystemNotificationLogRole,
+  isSuperAdminRole,
+} from '../../utils/roleRoutes';
+import { getBranchLabel } from '../../features/admin/branchAdminUtils';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { formatDateTime } from '../../features/placement/driveFormatters';
 import {
   NOTIFICATION_TYPE_OPTIONS,
@@ -36,6 +45,11 @@ const INITIAL_AUDIT_FILTERS = {
 };
 
 export default function AdminAnnouncements() {
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const canViewSystemLog = canViewSystemNotificationLogRole(user?.role);
+  const assignedBranchLabel = user?.branch ? getBranchLabel(user.branch) : 'Assigned Branch';
+
   const notifContext = useNotifications();
   const [activeTab, setActiveTab] = useState('announcements');
 
@@ -67,14 +81,18 @@ export default function AdminAnnouncements() {
     last: true,
   });
 
-  // Create & Detail Modals
+  // Create / Edit / Delete & Detail Modals
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingAnnouncement, setEditingAnnouncement] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formApiError, setFormApiError] = useState('');
   const [formFieldErrors, setFormFieldErrors] = useState({});
   const [selectedAnnouncement, setSelectedAnnouncement] = useState(null);
 
   const [actionSuccess, setActionSuccess] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const loadAnnouncements = useCallback(async () => {
     setAnnLoading(true);
@@ -153,37 +171,76 @@ export default function AdminAnnouncements() {
   }, [loadAnnouncements]);
 
   useEffect(() => {
-    if (activeTab === 'audit') {
+    if (canViewSystemLog && activeTab === 'audit') {
       loadSystemNotifications();
     }
-  }, [activeTab, loadSystemNotifications]);
+  }, [activeTab, canViewSystemLog, loadSystemNotifications]);
 
-  const handleCreateAnnouncement = async (payload) => {
+  const handleSaveAnnouncement = async (payload, announcementId) => {
     setSubmitting(true);
     setFormApiError('');
     setFormFieldErrors({});
     setActionSuccess('');
+    setActionError('');
 
     try {
-      const created = await notificationService.createAnnouncement(payload);
-      setCreateOpen(false);
-      setActionSuccess(
-        `Announcement "${created.title}" broadcast to ${created.recipientCount} recipient${
-          created.recipientCount === 1 ? '' : 's'
-        }.`
-      );
-      setAnnPage(0);
+      if (announcementId) {
+        const updated = await notificationService.updateAnnouncement(announcementId, payload);
+        setEditingAnnouncement(null);
+        setCreateOpen(false);
+        setActionSuccess(`Announcement "${updated.title}" updated.`);
+        if (selectedAnnouncement?.id === updated.id) {
+          setSelectedAnnouncement(updated);
+        }
+      } else {
+        const created = await notificationService.createAnnouncement(payload);
+        setCreateOpen(false);
+        setActionSuccess(
+          `Announcement "${created.title}" broadcast to ${created.recipientCount} recipient${
+            created.recipientCount === 1 ? '' : 's'
+          }.`
+        );
+        setAnnPage(0);
+      }
       await loadAnnouncements();
-      if (activeTab === 'audit') {
+      if (canViewSystemLog && activeTab === 'audit') {
         await loadSystemNotifications();
       }
       await notifContext?.notifyChanged?.();
     } catch (err) {
-      const parsed = parseApiError(err, 'Unable to send announcement');
+      const parsed = parseApiError(
+        err,
+        announcementId ? 'Unable to update announcement' : 'Unable to send announcement'
+      );
       setFormApiError(parsed.message);
       setFormFieldErrors(parsed.validationErrors || {});
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDeleteAnnouncement = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setActionError('');
+    setActionSuccess('');
+    try {
+      await notificationService.deleteAnnouncement(deleteTarget.id);
+      setActionSuccess(`Announcement "${deleteTarget.title}" deleted.`);
+      if (selectedAnnouncement?.id === deleteTarget.id) {
+        setSelectedAnnouncement(null);
+      }
+      setDeleteTarget(null);
+      await loadAnnouncements();
+      if (canViewSystemLog && activeTab === 'audit') {
+        await loadSystemNotifications();
+      }
+      await notifContext?.notifyChanged?.();
+    } catch (err) {
+      setActionError(parseApiError(err, 'Unable to delete announcement').message);
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -198,17 +255,25 @@ export default function AdminAnnouncements() {
             <div className="flex items-center gap-2">
               <Megaphone className="h-5 w-5 text-blue-700" />
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                Announcements & System Alerts
+                {canViewSystemLog ? 'Announcements & System Alerts' : 'Branch Announcements'}
               </h1>
+              {!isSuperAdmin && (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  Branch: {assignedBranchLabel}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Broadcast placement updates to targeted roles or users, review sent announcements, and audit system notification deliveries.
+              {canViewSystemLog
+                ? 'Broadcast placement updates to targeted roles or users, review sent announcements, and audit system notification deliveries.'
+                : `Create, edit, and manage announcements targeted exclusively to STUDENT accounts in ${assignedBranchLabel}.`}
             </p>
           </div>
 
           <button
             type="button"
             onClick={() => {
+              setEditingAnnouncement(null);
               setFormApiError('');
               setFormFieldErrors({});
               setCreateOpen(true);
@@ -234,18 +299,20 @@ export default function AdminAnnouncements() {
             Sent Announcements ({pagedAnnouncements.totalElements || 0})
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('audit')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
-              activeTab === 'audit'
-                ? 'bg-blue-700 text-white'
-                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <Bell className="h-3.5 w-3.5" />
-            System Delivery Log
-          </button>
+          {canViewSystemLog && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                activeTab === 'audit'
+                  ? 'bg-blue-700 text-white'
+                  : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Bell className="h-3.5 w-3.5" />
+              System Delivery Log
+            </button>
+          )}
         </div>
       </header>
 
@@ -265,7 +332,23 @@ export default function AdminAnnouncements() {
         </div>
       )}
 
-      {activeTab === 'announcements' ? (
+      {actionError && (
+        <div className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError('')}
+            className="text-xs font-semibold text-red-700 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {!canViewSystemLog || activeTab === 'announcements' ? (
         <>
           {annError && (
             <div className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
@@ -327,14 +410,37 @@ export default function AdminAnnouncements() {
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setSelectedAnnouncement(item)}
-                        className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        View Details
-                      </button>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAnnouncement(item)}
+                          className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          View Details
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormApiError('');
+                            setFormFieldErrors({});
+                            setEditingAnnouncement(item);
+                            setCreateOpen(true);
+                          }}
+                          className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(item)}
+                          title="Delete Announcement"
+                          className="rounded-lg border border-red-200 bg-white p-2 text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </article>
                 ))}
@@ -579,11 +685,36 @@ export default function AdminAnnouncements() {
 
       <AnnouncementFormModal
         open={createOpen}
+        mode={editingAnnouncement ? 'edit' : 'create'}
+        initialAnnouncement={editingAnnouncement}
+        isBranchAdmin={!isSuperAdmin}
+        lockedBranch={user?.branch || ''}
+        lockedBranchLabel={assignedBranchLabel}
         submitting={submitting}
         apiError={formApiError}
         apiFieldErrors={formFieldErrors}
-        onClose={() => setCreateOpen(false)}
-        onSubmit={handleCreateAnnouncement}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingAnnouncement(null);
+        }}
+        onSubmit={handleSaveAnnouncement}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Announcement"
+        description={
+          deleteTarget
+            ? `Permanently delete announcement "${deleteTarget.title}" and remove its delivered notification records?`
+            : ''
+        }
+        confirmLabel="Yes, Delete Announcement"
+        variant="danger"
+        confirmLoading={deleting}
+        onConfirm={handleConfirmDeleteAnnouncement}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
       />
 
       <AnnouncementDetailModal

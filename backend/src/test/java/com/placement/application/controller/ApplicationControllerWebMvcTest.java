@@ -137,23 +137,28 @@ class ApplicationControllerWebMvcTest {
     @Test
     void adminEndpoints_enforceAdminRole() throws Exception {
         mockBearerAuth(1L, "admin@college.edu", UserRole.SUPER_ADMIN, "admin-token");
+        mockBearerAuth(2L, "branch.cse@jecrc.ac.in", UserRole.BRANCH_ADMIN, "branch-token");
         mockBearerAuth(10L, "student@college.edu", UserRole.STUDENT, "student-token");
         mockBearerAuth(20L, "hr@company.com", UserRole.COMPANY, "company-token");
 
         UpdateApplicationStatusRequest statusReq = new UpdateApplicationStatusRequest();
         statusReq.setStatus(ApplicationStatus.UNDER_REVIEW);
 
-        when(applicationService.listApplicationsForAdmin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        when(applicationService.listApplicationsForAdmin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of())));
-        when(applicationService.getApplicationForAdmin(101L))
+        when(applicationService.getApplicationForAdmin(any(), eq(101L)))
                 .thenReturn(ApplicationResponse.builder().id(101L).status(ApplicationStatus.APPLIED).build());
-        when(applicationService.updateApplicationStatusByAdmin(eq(101L), any()))
+        when(applicationService.updateApplicationStatusByAdmin(any(), eq(101L), any()))
                 .thenReturn(ApplicationResponse.builder().id(101L).status(ApplicationStatus.UNDER_REVIEW).build());
-        when(applicationService.listDriveApplicantsForAdmin(eq(5L), any(), any(), any(), any(), any(), any(), any()))
+        when(applicationService.listDriveApplicantsForAdmin(any(), eq(5L), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(new PageImpl<>(List.of())));
 
         mockMvc.perform(get("/api/v1/applications/admin")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/applications/admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/v1/applications/admin/101")
@@ -166,6 +171,12 @@ class ApplicationControllerWebMvcTest {
                         .content(objectMapper.writeValueAsString(statusReq)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("UNDER_REVIEW"));
+
+        mockMvc.perform(patch("/api/v1/applications/admin/101/status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer branch-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(statusReq)))
+                .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/v1/applications/admin/drives/5")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token"))

@@ -18,6 +18,9 @@ import com.placement.company.entity.Company;
 import com.placement.placement.entity.DriveStatus;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.Student;
 import com.placement.student.repository.StudentRepository;
 import jakarta.persistence.Tuple;
@@ -57,6 +60,8 @@ class AttendanceServiceTest {
     private StudentRepository studentRepository;
     @Mock
     private UserAccountLookupService userAccountLookupService;
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
 
     private AttendanceService attendanceService;
 
@@ -75,8 +80,11 @@ class AttendanceServiceTest {
                 studentRepository,
                 userAccountLookupService,
                 new AttendanceMapper(),
-                FIXED_CLOCK
+                FIXED_CLOCK,
+                new BranchAccessService(adminScopeResolver)
         );
+        lenient().when(adminScopeResolver.resolveForUser(1L))
+                .thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
 
         adminUser = new User();
         adminUser.setId(1L);
@@ -234,7 +242,7 @@ class AttendanceServiceTest {
         assertThat(updated.getRemarks()).isEqualTo("Verified biometric sheet");
 
         when(attendanceRepository.findById(77L)).thenReturn(Optional.of(existing));
-        attendanceService.deleteAttendance(77L);
+        attendanceService.deleteAttendance(1L, 77L);
         verify(attendanceRepository).delete(existing);
     }
 
@@ -319,10 +327,10 @@ class AttendanceServiceTest {
         Tuple driveCounts = mockTuple(4L, 2L, 1L, 1L);
         when(driveRepository.findDetailedById(10L)).thenReturn(Optional.of(acmeDrive));
         when(attendanceRepository.fetchDriveAttendanceCounts(
-                10L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, ApplicationStatus.attendanceExcludedStatuses()
+                10L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, ApplicationStatus.attendanceExcludedStatuses(), null
         )).thenReturn(driveCounts);
 
-        DriveAttendanceSummaryResponse driveSummary = attendanceService.getDriveAttendanceSummary(10L);
+        DriveAttendanceSummaryResponse driveSummary = attendanceService.getDriveAttendanceSummary(1L, 10L, null);
         assertThat(driveSummary.getTotalApplicants()).isEqualTo(4L);
         assertThat(driveSummary.getTotalMarked()).isEqualTo(2L);
         assertThat(driveSummary.getTotalPresent()).isEqualTo(1L);
@@ -334,9 +342,9 @@ class AttendanceServiceTest {
         // Zero-applicant drive summary
         Tuple emptyCounts = mockTuple(0L, 0L, 0L, 0L);
         when(attendanceRepository.fetchDriveAttendanceCounts(
-                10L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, ApplicationStatus.attendanceExcludedStatuses()
+                10L, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, ApplicationStatus.attendanceExcludedStatuses(), null
         )).thenReturn(emptyCounts);
-        DriveAttendanceSummaryResponse emptyDrive = attendanceService.getDriveAttendanceSummary(10L);
+        DriveAttendanceSummaryResponse emptyDrive = attendanceService.getDriveAttendanceSummary(1L, 10L, null);
         assertThat(emptyDrive.getAttendanceCompletionPercentage()).isEqualByComparingTo("0.00");
         assertThat(emptyDrive.getAppearancePercentage()).isEqualByComparingTo("0.00");
 

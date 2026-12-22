@@ -45,6 +45,27 @@ public interface InterviewRepository
     @Query("select i.application.student.id from Interview i where i.id = :interviewId")
     Optional<Long> findStudentIdByInterviewId(@Param("interviewId") Long interviewId);
 
+    @Query("""
+            select i.id from Interview i
+             where i.application.drive.id = :driveId
+               and i.status in :statuses
+             order by i.id asc
+            """)
+    List<Long> findIdsByDriveIdAndStatusIn(
+            @Param("driveId") Long driveId,
+            @Param("statuses") Collection<InterviewStatus> statuses
+    );
+
+    @Query("""
+            select distinct i.application.student.id from Interview i
+             where i.application.drive.id = :driveId
+               and i.status in :statuses
+            """)
+    List<Long> findStudentIdsByDriveIdAndStatusIn(
+            @Param("driveId") Long driveId,
+            @Param("statuses") Collection<InterviewStatus> statuses
+    );
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from Interview i where i.id = :interviewId")
     Optional<Interview> lockById(@Param("interviewId") Long interviewId);

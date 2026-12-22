@@ -42,10 +42,21 @@ test('both admin roles can access /admin/drives while students and companies are
   assert.match(routesSource, /<Route path="drives\/:driveId" element=\{<DriveDetails \/>\} \/>/);
 });
 
-test('Branch Admin sidebar includes Manage Drives while Super Admin sidebar remains complete and unchanged', () => {
+test('Branch Admin sidebar includes approved operational modules while Super Admin sidebar remains complete and unchanged', () => {
   assert.deepEqual(
     ADMIN_SIDEBAR_NAV_BY_ROLE.BRANCH_ADMIN.map((item) => item.to),
-    ['/admin/dashboard', '/admin/students', '/admin/drives', '/admin/notifications']
+    [
+      '/admin/dashboard',
+      '/admin/students',
+      '/admin/drives',
+      '/admin/applications',
+      '/admin/interviews',
+      '/admin/offers',
+      '/admin/attendance',
+      '/admin/announcements',
+      '/admin/notifications',
+      '/admin/reports',
+    ]
   );
 
   assert.deepEqual(

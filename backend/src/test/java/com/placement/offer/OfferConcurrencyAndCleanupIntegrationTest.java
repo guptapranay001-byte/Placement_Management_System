@@ -225,9 +225,9 @@ class OfferConcurrencyAndCleanupIntegrationTest {
     @Test
     void offerLetterReplacement_preservesExistingPdfOnRollbackAndDeletesAfterCommit() throws Exception {
         Fixture f = setupSelectedApplication("letter_replace");
-        OfferResponse draft = offerService.createOfferByAdmin(buildCreateReq(f.appId()));
+        OfferResponse draft = offerService.createOfferByAdmin(f.adminUserId(), buildCreateReq(f.appId()));
 
-        offerService.uploadOfferLetterByAdmin(draft.getId(), new MockMultipartFile(
+        offerService.uploadOfferLetterByAdmin(f.adminUserId(), draft.getId(), new MockMultipartFile(
                 "file", "offer_v1.pdf", MediaType.APPLICATION_PDF_VALUE, PDF_V1
         ));
         String v1Key = offerRepository.findById(draft.getId()).orElseThrow().getOfferLetterStorageKey();
@@ -236,7 +236,7 @@ class OfferConcurrencyAndCleanupIntegrationTest {
 
         // Replacement rollback preserves v1 PDF and cleans up newly written v2 PDF
         transactionTemplate.executeWithoutResult(status -> {
-            offerService.uploadOfferLetterByAdmin(draft.getId(), new MockMultipartFile(
+            offerService.uploadOfferLetterByAdmin(f.adminUserId(), draft.getId(), new MockMultipartFile(
                     "file", "offer_v2.pdf", MediaType.APPLICATION_PDF_VALUE, PDF_V2
             ));
             status.setRollbackOnly();
@@ -249,7 +249,7 @@ class OfferConcurrencyAndCleanupIntegrationTest {
         assertThat(countStoredOfferLetters()).isEqualTo(1);
 
         // Committed replacement deletes v1 PDF after commit and retains v2 PDF
-        offerService.uploadOfferLetterByAdmin(draft.getId(), new MockMultipartFile(
+        offerService.uploadOfferLetterByAdmin(f.adminUserId(), draft.getId(), new MockMultipartFile(
                 "file", "offer_v2.pdf", MediaType.APPLICATION_PDF_VALUE, PDF_V2
         ));
         String v2Key = offerRepository.findById(draft.getId()).orElseThrow().getOfferLetterStorageKey();
@@ -262,9 +262,9 @@ class OfferConcurrencyAndCleanupIntegrationTest {
     @Test
     void draftOfferDeletion_preservesPdfOnRollbackAndDeletesAfterCommit() throws Exception {
         Fixture f = setupSelectedApplication("draft_delete");
-        OfferResponse draft = offerService.createOfferByAdmin(buildCreateReq(f.appId()));
+        OfferResponse draft = offerService.createOfferByAdmin(f.adminUserId(), buildCreateReq(f.appId()));
 
-        offerService.uploadOfferLetterByAdmin(draft.getId(), new MockMultipartFile(
+        offerService.uploadOfferLetterByAdmin(f.adminUserId(), draft.getId(), new MockMultipartFile(
                 "file", "draft_letter.pdf", MediaType.APPLICATION_PDF_VALUE, PDF_V1
         ));
         String storageKey = offerRepository.findById(draft.getId()).orElseThrow().getOfferLetterStorageKey();
@@ -272,14 +272,42 @@ class OfferConcurrencyAndCleanupIntegrationTest {
 
         // Rollback preserves both DB row and PDF on disk
         transactionTemplate.executeWithoutResult(status -> {
-            offerService.deleteDraftOfferByAdmin(draft.getId());
+            offerService.deleteDraftOfferByAdmin(f.adminUserId(), draft.getId());
             status.setRollbackOnly();
         });
         assertThat(offerRepository.existsById(draft.getId())).isTrue();
         assertThat(Files.exists(letterStorageService.getRootLocation().resolve(storageKey))).isTrue();
 
         // Commit deletes both DB row and PDF on disk
-        offerService.deleteDraftOfferByAdmin(draft.getId());
+        offerService.deleteDraftOfferByAdmin(f.adminUserId(), draft.getId());
+        assertThat(offerRepository.existsById(draft.getId())).isFalse();
+        assertThat(Files.exists(letterStorageService.getRootLocation().resolve(storageKey))).isFalse();
+        assertThat(countStoredOfferLetters()).isZero();
+    }
+
+    @Test
+    void companyDraftOfferDeletion_preservesPdfOnRollbackAndDeletesAfterCommit() throws Exception {
+        Fixture f = setupSelectedApplication("co_draft_delete");
+        OfferResponse draft = offerService.createOfferByCompany(f.coUserId(), buildCreateReq(f.appId()));
+
+        offerService.uploadOfferLetterByCompany(
+                f.coUserId(),
+                draft.getId(),
+                new MockMultipartFile("file", "co_draft_letter.pdf", MediaType.APPLICATION_PDF_VALUE, PDF_V1)
+        );
+        String storageKey = offerRepository.findById(draft.getId()).orElseThrow().getOfferLetterStorageKey();
+        assertThat(Files.exists(letterStorageService.getRootLocation().resolve(storageKey))).isTrue();
+
+        // Rollback preserves both DB row and physical PDF
+        transactionTemplate.executeWithoutResult(status -> {
+            offerService.deleteDraftOfferByCompany(f.coUserId(), draft.getId());
+            status.setRollbackOnly();
+        });
+        assertThat(offerRepository.existsById(draft.getId())).isTrue();
+        assertThat(Files.exists(letterStorageService.getRootLocation().resolve(storageKey))).isTrue();
+
+        // Commit removes both DB row and physical PDF
+        offerService.deleteDraftOfferByCompany(f.coUserId(), draft.getId());
         assertThat(offerRepository.existsById(draft.getId())).isFalse();
         assertThat(Files.exists(letterStorageService.getRootLocation().resolve(storageKey))).isFalse();
         assertThat(countStoredOfferLetters()).isZero();
@@ -296,7 +324,7 @@ class OfferConcurrencyAndCleanupIntegrationTest {
         cleanDbAndStorage();
 
         runExpiryAfterConcurrentTransitionTest("exp_race_withdraw", (fx, offerId) ->
-                offerService.withdrawOfferByAdmin(offerId, null), OfferStatus.WITHDRAWN);
+                offerService.withdrawOfferByAdmin(fx.adminUserId(), offerId, null), OfferStatus.WITHDRAWN);
         cleanDbAndStorage();
 
         // Reverse race: expiry holds lock and transitions first -> concurrent accept/reject/withdraw rejected cleanly
@@ -383,8 +411,8 @@ class OfferConcurrencyAndCleanupIntegrationTest {
             OfferStatus expectedFinalStatus
     ) throws Exception {
         Fixture fx = setupSelectedApplication(suffix);
-        OfferResponse created = offerService.createOfferByAdmin(buildCreateReq(fx.appId()));
-        offerService.releaseOfferByAdmin(created.getId());
+        OfferResponse created = offerService.createOfferByAdmin(fx.adminUserId(), buildCreateReq(fx.appId()));
+        offerService.releaseOfferByAdmin(fx.adminUserId(), created.getId());
         Offer offer = offerRepository.findById(created.getId()).orElseThrow();
         offer.setOfferExpiryDate(LocalDateTime.now().plusNanos(200_000_000L));
         offerRepository.saveAndFlush(offer);
@@ -420,8 +448,8 @@ class OfferConcurrencyAndCleanupIntegrationTest {
     }
 
     private long createOverduePendingOffer(Fixture fx) {
-        OfferResponse created = offerService.createOfferByAdmin(buildCreateReq(fx.appId()));
-        offerService.releaseOfferByAdmin(created.getId());
+        OfferResponse created = offerService.createOfferByAdmin(fx.adminUserId(), buildCreateReq(fx.appId()));
+        offerService.releaseOfferByAdmin(fx.adminUserId(), created.getId());
         Offer offer = offerRepository.findById(created.getId()).orElseThrow();
         offer.setOfferExpiryDate(LocalDateTime.now().minusMinutes(5));
         offerRepository.saveAndFlush(offer);
@@ -465,7 +493,7 @@ class OfferConcurrencyAndCleanupIntegrationTest {
                     .andExpect(status().isOk());
         }
         notificationRepository.deleteAllInBatch();
-        return new Fixture(coUserId, studentUserId, appId);
+        return new Fixture(admin.getId(), coUserId, studentUserId, appId);
     }
 
     private CreateOfferRequest buildCreateReq(long appId) {
@@ -652,6 +680,6 @@ class OfferConcurrencyAndCleanupIntegrationTest {
         void execute(Fixture fixture, long offerId);
     }
 
-    private record Fixture(long coUserId, long studentUserId, long appId) {
+    private record Fixture(long adminUserId, long coUserId, long studentUserId, long appId) {
     }
 }

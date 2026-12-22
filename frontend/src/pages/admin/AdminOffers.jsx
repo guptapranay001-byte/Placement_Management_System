@@ -21,8 +21,15 @@ import { offerService } from '../../services/offerService';
 import { applicationService } from '../../services/applicationService';
 import { placementService } from '../../services/placementService';
 import { companyService } from '../../services/companyService';
+import { useAuth } from '../../hooks/useAuth';
 import { parseApiError, parseBlobApiError } from '../../utils/apiError';
 import { fetchAllPages } from '../../utils/paginationUtils';
+import {
+  canManageOffersRole,
+  canViewCompanyDirectoryRole,
+  isSuperAdminRole,
+} from '../../utils/roleRoutes';
+import { getBranchLabel } from '../../features/admin/branchAdminUtils';
 import {
   EMPLOYMENT_TYPE_OPTIONS,
   formatDate,
@@ -59,6 +66,12 @@ const INITIAL_FILTERS = {
 };
 
 export default function AdminOffers() {
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const canManageOffers = canManageOffersRole(user?.role);
+  const canViewCompanies = canViewCompanyDirectoryRole(user?.role);
+  const assignedBranchLabel = user?.branch ? getBranchLabel(user.branch) : 'Assigned Branch';
+
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQueryAppId = searchParams.get('applicationId') || '';
 
@@ -82,7 +95,7 @@ export default function AdminOffers() {
   const [selectedApplications, setSelectedApplications] = useState([]);
 
   // Create / Edit modal state
-  const [formOpen, setFormOpen] = useState(Boolean(initialQueryAppId));
+  const [formOpen, setFormOpen] = useState(canManageOffers && Boolean(initialQueryAppId));
   const [formMode, setFormMode] = useState('create');
   const [editingOffer, setEditingOffer] = useState(null);
   const [submittingForm, setSubmittingForm] = useState(false);
@@ -109,12 +122,18 @@ export default function AdminOffers() {
   const [actionError, setActionError] = useState('');
 
   const loadReferenceOptions = useCallback(async () => {
+    const companiesPromise = canViewCompanies
+      ? fetchAllPages((pageParams) => companyService.listCompanies(pageParams))
+      : Promise.resolve([]);
+    const selectedAppsPromise = canManageOffers
+      ? fetchAllPages((pageParams) =>
+          applicationService.getAdminApplications({ ...pageParams, status: 'SELECTED' })
+        )
+      : Promise.resolve([]);
     const [coRes, drRes, appRes] = await Promise.allSettled([
-      fetchAllPages((pageParams) => companyService.listCompanies(pageParams)),
+      companiesPromise,
       fetchAllPages((pageParams) => placementService.getDrives(pageParams)),
-      fetchAllPages((pageParams) =>
-        applicationService.getAdminApplications({ ...pageParams, status: 'SELECTED' })
-      ),
+      selectedAppsPromise,
     ]);
     setCompanyOptions(coRes.status === 'fulfilled' ? coRes.value || [] : []);
     setDriveOptions(drRes.status === 'fulfilled' ? drRes.value || [] : []);
@@ -122,7 +141,7 @@ export default function AdminOffers() {
     setSelectedApplications(
       allApps.filter((app) => canCreateOfferForApplicationStatus(app.status))
     );
-  }, []);
+  }, [canManageOffers, canViewCompanies]);
 
   const loadOffers = useCallback(async () => {
     setLoading(true);
@@ -134,7 +153,9 @@ export default function AdminOffers() {
       sort: 'updatedAt,desc',
     };
     if (appliedFilters.search.trim()) params.search = appliedFilters.search.trim();
-    if (appliedFilters.companyId) params.companyId = Number(appliedFilters.companyId);
+    if (isSuperAdmin && appliedFilters.companyId) {
+      params.companyId = Number(appliedFilters.companyId);
+    }
     if (appliedFilters.driveId) params.driveId = Number(appliedFilters.driveId);
     if (appliedFilters.studentId.trim()) {
       const sId = Number.parseInt(appliedFilters.studentId.trim(), 10);
@@ -170,7 +191,7 @@ export default function AdminOffers() {
     } finally {
       setLoading(false);
     }
-  }, [appliedFilters, page]);
+  }, [appliedFilters, isSuperAdmin, page]);
 
   useEffect(() => {
     loadReferenceOptions();
@@ -432,27 +453,36 @@ export default function AdminOffers() {
             <div className="flex items-center gap-2">
               <Award className="h-5 w-5 text-blue-700" />
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                Manage Placement Offers
+                {canManageOffers ? 'Manage Placement Offers' : 'Placement Offers (Read-Only)'}
               </h1>
               {!loading && (
                 <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
                   {pagedOffers.totalElements || 0} offers
                 </span>
               )}
+              {!isSuperAdmin && (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  Branch: {assignedBranchLabel}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Administer campus placement offers across companies, manage offer letter PDFs, release drafts, and track student acceptance states.
+              {canManageOffers
+                ? 'Administer campus placement offers across companies, manage offer letter PDFs, release drafts, and track student acceptance states.'
+                : `View placement offers and download offer letter PDFs for students in ${assignedBranchLabel}. Offer modifications are restricted to Super Admin.`}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenCreateModal}
-            className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
-          >
-            <Plus className="h-4 w-4" />
-            Create Draft Offer
-          </button>
+          {canManageOffers && (
+            <button
+              type="button"
+              onClick={handleOpenCreateModal}
+              className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+            >
+              <Plus className="h-4 w-4" />
+              Create Draft Offer
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleApplyFilters} className="mt-5 border-t border-slate-100 pt-5">
@@ -471,23 +501,25 @@ export default function AdminOffers() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Company</label>
-              <select
-                value={filters.companyId}
-                onChange={(e) =>
-                  setFilters((prev) => ({ ...prev, companyId: e.target.value }))
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="">All Companies</option>
-                {companyOptions.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.companyName}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {isSuperAdmin && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Company</label>
+                <select
+                  value={filters.companyId}
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, companyId: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">All Companies</option>
+                  {companyOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.companyName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-600">Drive</label>
@@ -699,7 +731,7 @@ export default function AdminOffers() {
                       <Eye className="h-3.5 w-3.5" />
                       Details & Letter
                     </button>
-                    {isOfferEditable(item.status) && (
+                    {canManageOffers && isOfferEditable(item.status) && (
                       <button
                         type="button"
                         onClick={() => handleOpenEditModal(item)}
@@ -709,7 +741,7 @@ export default function AdminOffers() {
                         Edit
                       </button>
                     )}
-                    {canReleaseOffer(item.status) && (
+                    {canManageOffers && canReleaseOffer(item.status) && (
                       <button
                         type="button"
                         onClick={() => setReleaseTarget(item)}
@@ -730,7 +762,7 @@ export default function AdminOffers() {
                         PDF
                       </button>
                     )}
-                    {canWithdrawOffer(item.status) && (
+                    {canManageOffers && canWithdrawOffer(item.status) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -743,7 +775,7 @@ export default function AdminOffers() {
                         Withdraw
                       </button>
                     )}
-                    {isOfferEditable(item.status) && (
+                    {canManageOffers && isOfferEditable(item.status) && (
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(item)}
@@ -791,18 +823,20 @@ export default function AdminOffers() {
         </>
       )}
 
-      <OfferFormModal
-        open={formOpen}
-        mode={formMode}
-        initialOffer={editingOffer}
-        defaultApplicationId={initialQueryAppId}
-        selectedApplications={selectedApplications}
-        submitting={submittingForm}
-        apiError={formApiError}
-        apiFieldErrors={formFieldErrors}
-        onClose={handleCloseForm}
-        onSubmit={handleSubmitForm}
-      />
+      {canManageOffers && (
+        <OfferFormModal
+          open={formOpen}
+          mode={formMode}
+          initialOffer={editingOffer}
+          defaultApplicationId={initialQueryAppId}
+          selectedApplications={selectedApplications}
+          submitting={submittingForm}
+          apiError={formApiError}
+          apiFieldErrors={formFieldErrors}
+          onClose={handleCloseForm}
+          onSubmit={handleSubmitForm}
+        />
+      )}
 
       <OfferDetailsModal
         open={detailOpen}
@@ -812,6 +846,7 @@ export default function AdminOffers() {
         busyAction={busyAction}
         letterUploadProgress={letterUploadProgress}
         letterError={letterError}
+        readOnly={!canManageOffers}
         onClose={() => {
           setDetailOpen(false);
           setSelectedOfferId(null);
@@ -819,84 +854,92 @@ export default function AdminOffers() {
           setLetterError('');
         }}
         onRetry={() => selectedOfferId && fetchOfferDetails(selectedOfferId)}
-        onEditDraft={(item) => handleOpenEditModal(item)}
-        onRequestRelease={(item) => setReleaseTarget(item)}
-        onRequestWithdraw={(item) => {
-          setWithdrawRemarks('');
-          setWithdrawTarget(item);
-        }}
-        onUploadOfferLetter={handleUploadOfferLetter}
+        onEditDraft={canManageOffers ? (item) => handleOpenEditModal(item) : undefined}
+        onRequestRelease={canManageOffers ? (item) => setReleaseTarget(item) : undefined}
+        onRequestWithdraw={
+          canManageOffers
+            ? (item) => {
+                setWithdrawRemarks('');
+                setWithdrawTarget(item);
+              }
+            : undefined
+        }
+        onUploadOfferLetter={canManageOffers ? handleUploadOfferLetter : undefined}
         onDownloadOfferLetter={handleDownloadOfferLetter}
-        onDeleteDraft={(item) => setDeleteTarget(item)}
+        onDeleteDraft={canManageOffers ? (item) => setDeleteTarget(item) : undefined}
       />
 
-      <ConfirmDialog
-        open={Boolean(releaseTarget)}
-        title="Release Placement Offer"
-        description={
-          releaseTarget
-            ? `Release ${releaseTarget.jobTitle} offer (${releaseTarget.ctcLpa} LPA) for ${releaseTarget.companyName} to ${releaseTarget.studentName}?`
-            : ''
-        }
-        confirmLabel="Release Offer"
-        variant="primary"
-        confirmLoading={busyAction === 'release'}
-        onConfirm={handleConfirmRelease}
-        onCancel={() => {
-          if (busyAction !== 'release') setReleaseTarget(null);
-        }}
-      />
-
-      <ConfirmDialog
-        open={Boolean(withdrawTarget)}
-        title="Withdraw Placement Offer"
-        description={
-          withdrawTarget
-            ? `Withdraw ${withdrawTarget.jobTitle} offer for ${withdrawTarget.studentName}?`
-            : ''
-        }
-        confirmLabel="Yes, Withdraw Offer"
-        variant="danger"
-        confirmLoading={busyAction === 'withdraw'}
-        onConfirm={handleConfirmWithdraw}
-        onCancel={() => {
-          if (busyAction !== 'withdraw') {
-            setWithdrawTarget(null);
-            setWithdrawRemarks('');
-          }
-        }}
-      >
-        <div>
-          <label className="block text-xs font-medium text-slate-700">
-            Withdrawal Remarks (Optional)
-          </label>
-          <textarea
-            rows={2}
-            maxLength={1000}
-            placeholder="Reason for withdrawing offer..."
-            value={withdrawRemarks}
-            onChange={(e) => setWithdrawRemarks(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+      {canManageOffers && (
+        <>
+          <ConfirmDialog
+            open={Boolean(releaseTarget)}
+            title="Release Placement Offer"
+            description={
+              releaseTarget
+                ? `Release ${releaseTarget.jobTitle} offer (${releaseTarget.ctcLpa} LPA) for ${releaseTarget.companyName} to ${releaseTarget.studentName}?`
+                : ''
+            }
+            confirmLabel="Release Offer"
+            variant="primary"
+            confirmLoading={busyAction === 'release'}
+            onConfirm={handleConfirmRelease}
+            onCancel={() => {
+              if (busyAction !== 'release') setReleaseTarget(null);
+            }}
           />
-        </div>
-      </ConfirmDialog>
 
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        title="Delete Draft Offer"
-        description={
-          deleteTarget
-            ? `Permanently delete draft offer #${deleteTarget.id} (${deleteTarget.jobTitle}) for ${deleteTarget.studentName} and remove any uploaded offer letter?`
-            : ''
-        }
-        confirmLabel="Yes, Delete Draft"
-        variant="danger"
-        confirmLoading={busyAction === 'delete'}
-        onConfirm={handleConfirmDeleteDraft}
-        onCancel={() => {
-          if (busyAction !== 'delete') setDeleteTarget(null);
-        }}
-      />
+          <ConfirmDialog
+            open={Boolean(withdrawTarget)}
+            title="Withdraw Placement Offer"
+            description={
+              withdrawTarget
+                ? `Withdraw ${withdrawTarget.jobTitle} offer for ${withdrawTarget.studentName}?`
+                : ''
+            }
+            confirmLabel="Yes, Withdraw Offer"
+            variant="danger"
+            confirmLoading={busyAction === 'withdraw'}
+            onConfirm={handleConfirmWithdraw}
+            onCancel={() => {
+              if (busyAction !== 'withdraw') {
+                setWithdrawTarget(null);
+                setWithdrawRemarks('');
+              }
+            }}
+          >
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Withdrawal Remarks (Optional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={1000}
+                placeholder="Reason for withdrawing offer..."
+                value={withdrawRemarks}
+                onChange={(e) => setWithdrawRemarks(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+          </ConfirmDialog>
+
+          <ConfirmDialog
+            open={Boolean(deleteTarget)}
+            title="Delete Draft Offer"
+            description={
+              deleteTarget
+                ? `Permanently delete draft offer #${deleteTarget.id} (${deleteTarget.jobTitle}) for ${deleteTarget.studentName} and remove any uploaded offer letter?`
+                : ''
+            }
+            confirmLabel="Yes, Delete Draft"
+            variant="danger"
+            confirmLoading={busyAction === 'delete'}
+            onConfirm={handleConfirmDeleteDraft}
+            onCancel={() => {
+              if (busyAction !== 'delete') setDeleteTarget(null);
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

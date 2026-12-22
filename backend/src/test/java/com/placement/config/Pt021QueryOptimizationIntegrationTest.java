@@ -284,30 +284,31 @@ class Pt021QueryOptimizationIntegrationTest {
         assertThat(adminDash.getPlacementStatistics().getPlacementPercentage()).isEqualByComparingTo("50.00");
         assertThat(stats.getPrepareStatementCount()).isEqualTo(7L);
 
-        // 2. Placement Analytics derives totals from branchWisePlacement (2 queries instead of 3)
+        // 2. Placement Analytics derives totals from branchWisePlacement (scope check + 2 queries)
+        User analyticsAdmin = createUser("Analytics Admin", "analytics.pt021@jecrc.ac.in", UserRole.SUPER_ADMIN, null);
         AnalyticsFilter emptyFilter = new AnalyticsFilter(null, null, null, null, null, null);
         var expectedTotals = analyticsQueryRepository.fetchStudentPlacementTotals(emptyFilter);
         stats = enableAndClearStats();
-        PlacementAnalyticsResponse placementAnalytics = analyticsService.getPlacementAnalytics(emptyFilter);
-        assertThat(stats.getPrepareStatementCount()).isEqualTo(2L);
+        PlacementAnalyticsResponse placementAnalytics = analyticsService.getPlacementAnalytics(analyticsAdmin.getId(), emptyFilter);
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(3L);
         assertThat(placementAnalytics.getTotalRegisteredStudents()).isEqualTo(expectedTotals.totalRegistered());
         assertThat(placementAnalytics.getTotalEligibleStudents()).isEqualTo(expectedTotals.totalEligible());
         assertThat(placementAnalytics.getPlacedStudents()).isEqualTo(expectedTotals.placed());
         assertThat(placementAnalytics.getUnplacedStudents()).isEqualTo(expectedTotals.unplaced());
         assertThat(placementAnalytics.getOptedOutStudents()).isEqualTo(expectedTotals.optedOut());
 
-        // 3. Package Analytics combines max-package + accepted-offer count into 1 Offer scan
+        // 3. Package Analytics combines max-package + accepted-offer count into 1 Offer scan (+ scope check)
         stats = enableAndClearStats();
-        PackageAnalyticsResponse packageAnalytics = analyticsService.getPackageAnalytics(emptyFilter);
-        assertThat(stats.getPrepareStatementCount()).isEqualTo(1L);
+        PackageAnalyticsResponse packageAnalytics = analyticsService.getPackageAnalytics(analyticsAdmin.getId(), emptyFilter);
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2L);
         assertThat(packageAnalytics.getPlacedStudentsWithPackageCount()).isEqualTo(1L);
         assertThat(packageAnalytics.getAcceptedOffersCount()).isEqualTo(1L);
         assertThat(packageAnalytics.getAverageCtcLpa()).isEqualByComparingTo("18.00");
 
         // 4. Conditional joins allow unfiltered trends, applications, and company analytics to stay parity-identical
-        assertThat(analyticsService.getApplicationAnalytics(emptyFilter).getTotalApplications()).isEqualTo(2L);
-        assertThat(analyticsService.getRecruitmentTrends(emptyFilter).getMonthlyTrends()).isNotEmpty();
-        assertThat(analyticsService.getCompanyAnalytics(emptyFilter, PageRequest.of(0, 10)).getContent().getFirst().getOffersAccepted())
+        assertThat(analyticsService.getApplicationAnalytics(analyticsAdmin.getId(), emptyFilter).getTotalApplications()).isEqualTo(2L);
+        assertThat(analyticsService.getRecruitmentTrends(analyticsAdmin.getId(), emptyFilter).getMonthlyTrends()).isNotEmpty();
+        assertThat(analyticsService.getCompanyAnalytics(analyticsAdmin.getId(), emptyFilter, PageRequest.of(0, 10)).getContent().getFirst().getOffersAccepted())
                 .isEqualTo(1L);
 
         // 5. Company Dashboard returns verificationRemarks + recruiterDesignation + recruiterPhone in single lookup
@@ -402,48 +403,48 @@ class Pt021QueryOptimizationIntegrationTest {
         assertThat(stats.getEntityStatistics(AcademicRecord.class.getName()).getLoadCount()).isZero();
         assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(3L);
 
-        // Application summary projection
+        // Application summary projection (+ admin scope check)
         stats = enableAndClearStats();
         PagedResponse<ApplicationSummaryResponse> appsPage = applicationService.listApplicationsForAdmin(
-                drive.getId(), null, null, null, null, null, null, null, "Proj",
+                superAdmin.getId(), drive.getId(), null, null, null, null, null, null, null, "Proj",
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "appliedAt"))
         );
         assertThat(appsPage.getTotalElements()).isEqualTo(6L);
         assertThat(stats.getEntityStatistics(AcademicRecord.class.getName()).getLoadCount()).isZero();
-        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2L);
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(3L);
 
         // Interview summary projection (handles both null and populated embedded InterviewFeedback)
         stats = enableAndClearStats();
         PagedResponse<InterviewSummaryResponse> interviewsPage = interviewService.listInterviewsForAdmin(
-                null, null, drive.getId(), null, null, null, null, null, null, "Proj",
+                superAdmin.getId(), null, null, drive.getId(), null, null, null, null, null, null, "Proj", null,
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.ASC, "scheduledAt"))
         );
         assertThat(interviewsPage.getTotalElements()).isEqualTo(6L);
         assertThat(interviewsPage.getContent()).anyMatch(InterviewSummaryResponse::isFeedbackSubmitted);
         assertThat(interviewsPage.getContent()).anyMatch(row -> !row.isFeedbackSubmitted() && row.getInterviewScore() == null);
         assertThat(stats.getEntityStatistics(AcademicRecord.class.getName()).getLoadCount()).isZero();
-        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2L);
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(3L);
 
         // Offer summary projection (preserves on-read PENDING -> EXPIRED transition)
         stats = enableAndClearStats();
         PagedResponse<OfferSummaryResponse> offersPage = offerService.listOffersForAdmin(
-                null, null, drive.getId(), null, null, null, null, null, null, null, null, "Proj",
+                superAdmin.getId(), null, null, drive.getId(), null, null, null, null, null, null, null, null, "Proj", null,
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "offerReleaseDate"))
         );
         assertThat(offersPage.getTotalElements()).isEqualTo(6L);
         assertThat(offersPage.getContent()).anyMatch(o -> o.getStatus() == OfferStatus.EXPIRED);
         assertThat(stats.getEntityStatistics(AcademicRecord.class.getName()).getLoadCount()).isZero();
-        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2L);
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(3L);
 
         // Attendance admin + student projections
         stats = enableAndClearStats();
         PagedResponse<AttendanceResponse> adminAttendance = attendanceService.listAttendanceForAdmin(
-                drive.getId(), null, null, null, null, null,
+                superAdmin.getId(), drive.getId(), null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt"))
         );
         assertThat(adminAttendance.getTotalElements()).isEqualTo(6L);
         assertThat(stats.getEntityStatistics(AcademicRecord.class.getName()).getLoadCount()).isZero();
-        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2L);
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(3L);
 
         stats = enableAndClearStats();
         PagedResponse<StudentAttendanceResponse> myAttendance = attendanceService.listMyAttendance(

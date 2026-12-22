@@ -59,12 +59,14 @@ public interface AttendanceRepository
             left join Attendance att on att.application.id = a.id
             where a.drive.id = :driveId
               and a.status not in :excludedStatuses
+              and (:branch is null or upper(a.student.branch) = :branch)
             """)
     Tuple fetchDriveAttendanceCounts(
             @Param("driveId") Long driveId,
             @Param("present") AttendanceStatus present,
             @Param("absent") AttendanceStatus absent,
-            @Param("excludedStatuses") Collection<ApplicationStatus> excludedStatuses
+            @Param("excludedStatuses") Collection<ApplicationStatus> excludedStatuses,
+            @Param("branch") String branch
     );
 
     @Query("""
