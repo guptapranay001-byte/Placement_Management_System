@@ -13,6 +13,9 @@ import com.placement.auth.entity.UserRole;
 import com.placement.auth.service.UserAccountLookupService;
 import com.placement.common.exception.BadRequestException;
 import com.placement.company.repository.CompanyRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.config.ApplicationProperties;
 import com.placement.config.InterviewProperties;
 import com.placement.config.OfferProperties;
@@ -56,6 +59,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -98,6 +102,14 @@ class Pt004SortAndBulkValidationTest {
     @Mock private NotificationRepository notificationRepository;
     @Mock private NotificationAnnouncementRepository announcementRepository;
     @Mock private NotificationMapper notificationMapper;
+    @Mock private AdminScopeResolver adminScopeResolver;
+
+    private BranchAccessService branchAccessService() {
+        BranchAccessService service = new BranchAccessService(adminScopeResolver);
+        org.mockito.Mockito.lenient().when(adminScopeResolver.resolveForUser(1L))
+                .thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
+        return service;
+    }
 
     @BeforeAll
     static void initValidator() {
@@ -118,18 +130,18 @@ class Pt004SortAndBulkValidationTest {
         ApplicationService service = new ApplicationService(
                 applicationRepository, studentRepository, driveRepository, companyRepository,
                 resumeRepository, eligibilityCalculator, applicationMapper,
-                new ApplicationProperties(), eventPublisher
+                new ApplicationProperties(), eventPublisher, branchAccessService(), Clock.systemDefaultZone()
         );
         when(applicationRepository.findSummaryPage(any(Specification.class), any(Pageable.class), anyBoolean()))
                 .thenReturn(Page.empty());
 
         service.listApplicationsForAdmin(
-                null, null, null, null, null, null, null, null, null,
+                1L, null, null, null, null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "appliedAt"))
         );
 
         assertThatThrownBy(() -> service.listApplicationsForAdmin(
-                null, null, null, null, null, null, null, null, null,
+                1L, null, null, null, null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by("unknownField"))
         )).isInstanceOf(BadRequestException.class);
 
@@ -145,18 +157,18 @@ class Pt004SortAndBulkValidationTest {
         InterviewService service = new InterviewService(
                 interviewRepository, applicationRepository, companyRepository,
                 studentRepository, driveRepository, new InterviewProperties(),
-                interviewMapper, eventPublisher
+                interviewMapper, eventPublisher, branchAccessService(), Clock.systemDefaultZone()
         );
         when(interviewRepository.findSummaryPage(any(Specification.class), any(Pageable.class), anyBoolean()))
                 .thenReturn(Page.empty());
 
         service.listInterviewsForAdmin(
-                null, null, null, null, null, null, null, null, null, null,
+                1L, null, null, null, null, null, null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.ASC, "scheduledAt"))
         );
 
         assertThatThrownBy(() -> service.listInterviewsForAdmin(
-                null, null, null, null, null, null, null, null, null, null,
+                1L, null, null, null, null, null, null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by("badSort"))
         )).isInstanceOf(BadRequestException.class);
 
@@ -172,7 +184,7 @@ class Pt004SortAndBulkValidationTest {
         OfferService service = new OfferService(
                 offerRepository, applicationRepository, studentRepository, companyRepository,
                 driveRepository, new OfferProperties(), offerLetterValidator,
-                offerLetterStorageService, offerMapper, FIXED_CLOCK, eventPublisher
+                offerLetterStorageService, offerMapper, FIXED_CLOCK, eventPublisher, branchAccessService()
         );
         Student student = new Student();
         student.setId(5L);
@@ -181,7 +193,7 @@ class Pt004SortAndBulkValidationTest {
                 .thenReturn(Page.empty());
 
         service.listOffersForAdmin(
-                null, null, null, null, null, null, null, null, null, null, null, null,
+                1L, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "updatedAt"))
         );
         service.listMyOffers(
@@ -190,7 +202,7 @@ class Pt004SortAndBulkValidationTest {
         );
 
         assertThatThrownBy(() -> service.listOffersForAdmin(
-                null, null, null, null, null, null, null, null, null, null, null, null,
+                1L, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by("invalidProp"))
         )).isInstanceOf(BadRequestException.class);
 
@@ -205,18 +217,18 @@ class Pt004SortAndBulkValidationTest {
     void attendanceService_acceptsFrontendSortAndRejectsUnknownOrNested() {
         AttendanceService service = new AttendanceService(
                 attendanceRepository, applicationRepository, driveRepository,
-                studentRepository, userAccountLookupService, attendanceMapper, FIXED_CLOCK
+                studentRepository, userAccountLookupService, attendanceMapper, FIXED_CLOCK, branchAccessService()
         );
         when(attendanceRepository.findAdminSummaryPage(any(Specification.class), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
         service.listAttendanceForAdmin(
-                null, null, null, null, null, null,
+                1L, null, null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt"))
         );
 
         assertThatThrownBy(() -> service.listAttendanceForAdmin(
-                null, null, null, null, null, null,
+                1L, null, null, null, null, null, null, null,
                 PageRequest.of(0, 20, Sort.by("bogus"))
         )).isInstanceOf(BadRequestException.class);
 
@@ -231,7 +243,7 @@ class Pt004SortAndBulkValidationTest {
     void notificationService_acceptsFrontendSortAndRejectsUnknownOrNested() {
         NotificationService service = new NotificationService(
                 notificationRepository, announcementRepository, userAccountLookupService,
-                notificationMapper, eventPublisher, FIXED_CLOCK
+                notificationMapper, eventPublisher, FIXED_CLOCK, branchAccessService()
         );
         when(notificationRepository.findAll(any(Specification.class), any(Pageable.class)))
                 .thenReturn(Page.empty());
@@ -243,7 +255,7 @@ class Pt004SortAndBulkValidationTest {
                 PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt"))
         );
         service.listAnnouncementsForAdmin(
-                PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt"))
+                1L, PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt"))
         );
 
         assertThatThrownBy(() -> service.listMyNotifications(
@@ -252,7 +264,7 @@ class Pt004SortAndBulkValidationTest {
         )).isInstanceOf(BadRequestException.class);
 
         assertThatThrownBy(() -> service.listAnnouncementsForAdmin(
-                PageRequest.of(0, 20, Sort.by("createdByUser.password"))
+                1L, PageRequest.of(0, 20, Sort.by("createdByUser.password"))
         )).isInstanceOf(BadRequestException.class);
     }
 

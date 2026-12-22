@@ -12,6 +12,8 @@ import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
+import com.placement.common.util.SearchLikeSupport;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.common.util.TransactionFileCleanup;
 import com.placement.resume.entity.Resume;
 import com.placement.resume.repository.ResumeRepository;
@@ -205,9 +207,7 @@ public class StudentService {
         DepartmentBranch branchFilter = effectiveBranch == null
                 ? null
                 : DepartmentBranch.fromCode(effectiveBranch).orElse(null);
-        String searchPattern = (search == null || search.isBlank())
-                ? null
-                : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+        String searchPattern = SearchLikeSupport.toContainsPattern(search);
 
         Page<UnprofiledStudentUserResponse> page = studentRepository
                 .findUnprofiledStudentUsers(branchFilter, searchPattern, pageable)
@@ -430,6 +430,11 @@ public class StudentService {
         AcademicDetailsDto academic = request.getAcademicDetails();
         String effectiveCollegeName = resolveEffectiveCollegeName(existing.getUser(), academic);
         String effectiveBranch = resolveEffectiveBranch(existing.getUser(), academic);
+        int incomingTotalBacklogs = academic.getTotalBacklogs() != null
+                ? academic.getTotalBacklogs()
+                : academic.getActiveBacklogs();
+        int existingTotalBacklogs = existing.getTotalBacklogs() != null ? existing.getTotalBacklogs() : 0;
+
         if (!Objects.equals(existing.getCollegeName(), effectiveCollegeName)
                 || !Objects.equals(existing.getCourse(), academic.getCourse().trim())
                 || !Objects.equals(existing.getBranch(), effectiveBranch)
@@ -437,7 +442,8 @@ public class StudentService {
                 || !Objects.equals(existing.getCurrentSemester(), academic.getCurrentSemester())
                 || !Objects.equals(existing.getGraduationYear(), academic.getGraduationYear())
                 || !decimalsEqual(existing.getCgpa(), academic.getCgpa())
-                || !Objects.equals(existing.getActiveBacklogs(), academic.getActiveBacklogs())) {
+                || !Objects.equals(existing.getActiveBacklogs(), academic.getActiveBacklogs())
+                || existingTotalBacklogs != incomingTotalBacklogs) {
             return true;
         }
 
@@ -449,9 +455,16 @@ public class StudentService {
         if (edu == null || record == null) {
             return true;
         }
-        return !decimalsEqual(record.getTenthPercentage(), edu.getTenthPercentage())
+        int existingGapYears = record.getGapYears() != null ? record.getGapYears() : 0;
+        int incomingGapYears = edu.getGapYears() != null ? edu.getGapYears() : 0;
+        return !Objects.equals(record.getTenthPassingYear(), edu.getTenthPassingYear())
+                || !decimalsEqual(record.getTenthPercentage(), edu.getTenthPercentage())
+                || !Objects.equals(record.getTwelfthPassingYear(), edu.getTwelfthPassingYear())
                 || !decimalsEqual(record.getTwelfthPercentage(), edu.getTwelfthPercentage())
-                || !decimalsEqual(record.getDiplomaPercentage(), edu.getDiplomaPercentage());
+                || !Objects.equals(record.getDiplomaPassingYear(), edu.getDiplomaPassingYear())
+                || !decimalsEqual(record.getDiplomaPercentage(), edu.getDiplomaPercentage())
+                || !decimalsEqual(record.getTotalCredits(), edu.getTotalCredits())
+                || existingGapYears != incomingGapYears;
     }
 
     private boolean decimalsEqual(BigDecimal first, BigDecimal second) {
@@ -480,16 +493,6 @@ public class StudentService {
     }
 
     private void validateSort(Pageable pageable, Set<String> allowedProperties, String allowedList) {
-        if (pageable == null || pageable.getSort().isUnsorted()) {
-            return;
-        }
-        for (Sort.Order order : pageable.getSort()) {
-            String property = order.getProperty();
-            if (!allowedProperties.contains(property)) {
-                throw new BadRequestException(
-                        "Unsupported sort field '" + property + "'. Allowed fields: " + allowedList
-                );
-            }
-        }
+        SortValidationUtil.validateSort(pageable, allowedProperties, allowedList);
     }
 }

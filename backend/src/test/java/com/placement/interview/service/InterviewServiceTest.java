@@ -18,6 +18,9 @@ import com.placement.interview.repository.InterviewRepository;
 import com.placement.placement.entity.DriveStatus;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -31,6 +34,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -55,6 +59,8 @@ class InterviewServiceTest {
     private PlacementDriveRepository driveRepository;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
 
     private InterviewProperties interviewProperties;
     private InterviewService interviewService;
@@ -76,8 +82,12 @@ class InterviewServiceTest {
                 driveRepository,
                 interviewProperties,
                 new InterviewMapper(),
-                eventPublisher
+                eventPublisher,
+                new BranchAccessService(adminScopeResolver),
+                Clock.systemDefaultZone()
         );
+        lenient().when(adminScopeResolver.resolveForUser(1L))
+                .thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
 
         User studentUser = new User();
         studentUser.setId(10L);
@@ -146,19 +156,19 @@ class InterviewServiceTest {
         when(studentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(student));
         when(applicationRepository.findDetailedById(500L)).thenReturn(Optional.of(activeApplication));
 
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(req))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("WITHDRAWN");
 
         activeApplication.setStatus(ApplicationStatus.REJECTED);
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(req))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("REJECTED");
 
         // PLACED student cannot receive new interviews
         activeApplication.setStatus(ApplicationStatus.SHORTLISTED);
         student.setPlacementStatus(PlacementStatus.PLACED);
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(req))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("UNPLACED");
 
@@ -178,24 +188,24 @@ class InterviewServiceTest {
         when(applicationRepository.findDetailedById(500L)).thenReturn(Optional.of(activeApplication));
 
         ScheduleInterviewRequest pastReq = buildScheduleRequest(500L, 1, LocalDateTime.now().minusMinutes(5), 60, InterviewMode.ONLINE);
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(pastReq))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, pastReq))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("in the future");
 
         ScheduleInterviewRequest longReq = buildScheduleRequest(500L, 1, LocalDateTime.now().plusDays(1), 300, InterviewMode.ONLINE);
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(longReq))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, longReq))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("between 1 and 240");
 
         ScheduleInterviewRequest badLinkReq = buildScheduleRequest(500L, 1, LocalDateTime.now().plusDays(1), 45, InterviewMode.ONLINE);
         badLinkReq.setMeetingLink("not-a-valid-url");
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(badLinkReq))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, badLinkReq))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("http:// or https://");
 
         ScheduleInterviewRequest noLocationReq = buildScheduleRequest(500L, 1, LocalDateTime.now().plusDays(1), 45, InterviewMode.OFFLINE);
         noLocationReq.setInterviewLocation(" ");
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(noLocationReq))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, noLocationReq))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("OFFLINE");
     }
@@ -210,7 +220,7 @@ class InterviewServiceTest {
         when(applicationRepository.findDetailedById(500L)).thenReturn(Optional.of(activeApplication));
         when(interviewRepository.existsDuplicateRound(eq(500L), eq(1), anyCollection(), isNull())).thenReturn(true);
 
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(req))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, req))
                 .isInstanceOf(DuplicateResourceException.class)
                 .hasMessageContaining("round 1");
 
@@ -225,7 +235,7 @@ class InterviewServiceTest {
                 .thenReturn(List.of(existing));
 
         req.setRoundNumber(2);
-        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(req))
+        assertThatThrownBy(() -> interviewService.scheduleInterviewByAdmin(1L, req))
                 .isInstanceOf(DuplicateResourceException.class)
                 .hasMessageContaining("conflicting interview");
     }
@@ -255,7 +265,7 @@ class InterviewServiceTest {
         // Cancelled interview must not become COMPLETED
         UpdateInterviewStatusRequest completeReq = new UpdateInterviewStatusRequest();
         completeReq.setStatus(InterviewStatus.COMPLETED);
-        assertThatThrownBy(() -> interviewService.updateInterviewStatusByAdmin(900L, completeReq))
+        assertThatThrownBy(() -> interviewService.updateInterviewStatusByAdmin(1L, 900L, completeReq))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Cancelled");
 
@@ -273,7 +283,7 @@ class InterviewServiceTest {
 
         // Completed interview accepts & retains feedback
         interview.setStatus(InterviewStatus.SCHEDULED);
-        interviewService.updateInterviewStatusByAdmin(900L, completeReq);
+        interviewService.updateInterviewStatusByAdmin(1L, 900L, completeReq);
         InterviewResponse withFeedback = interviewService.submitFeedbackByAdmin(1L, 900L, feedbackReq);
         assertThat(withFeedback.getStatus()).isEqualTo(InterviewStatus.COMPLETED);
         assertThat(withFeedback.isFeedbackSubmitted()).isTrue();
@@ -317,10 +327,10 @@ class InterviewServiceTest {
         updateReq.setInterviewerName("Arjun Rao");
         updateReq.setInterviewerEmail("arjun@acme.com");
 
-        InterviewResponse updated = interviewService.updateInterviewByAdmin(900L, updateReq);
+        InterviewResponse updated = interviewService.updateInterviewByAdmin(1L, 900L, updateReq);
         assertThat(updated.getStatus()).isEqualTo(InterviewStatus.RESCHEDULED);
 
-        interviewService.deleteInterviewByAdmin(900L);
+        interviewService.deleteInterviewByAdmin(1L, 900L);
 
         InOrder inOrder = inOrder(interviewRepository, studentRepository);
         inOrder.verify(interviewRepository).findStudentIdByInterviewId(900L);

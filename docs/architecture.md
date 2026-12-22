@@ -19,8 +19,15 @@ Each business feature is isolated in its own package with `controller`, `service
 - `interview`: Interview scheduling, conflict checks, and evaluation feedback
 - `offer`: Offer creation, private offer-letter storage, expiry scheduler, and acceptance policies
 - `notification`: `AFTER_COMMIT` event-driven in-app notifications, announcements, and optional SMTP alerts
-- `dashboard` & `analytics`: Role-scoped dashboards and `SUPER_ADMIN` placement analytics
+- `dashboard` & `analytics`: Role-scoped dashboards and placement analytics (`SUPER_ADMIN` global; `BRANCH_ADMIN` assigned-branch only)
 - `attendance`: Drive attendance tracking per application
+
+### Admin Scope & Authorization Model (`AdminScopeResolver` & `BranchAccessService`)
+- **`SUPER_ADMIN` Scope**: Global access across all 8 official branches (`CSE`, `IT`, `CSAI`, `ME`, `CE`, `EE`, `AIDS`, `ECE`), plus exclusive authority over `BRANCH_ADMIN` accounts, company management/verification, placement drive CRUD/status, offer mutations, interview deletion, attendance deletion, and system-wide notification logs.
+- **`BRANCH_ADMIN` Scope**: Strictly single-branch operational access resolved from the database (`User.branch`) on every request via `AdminScopeResolver` and enforced by `BranchAccessService`.
+  - **Permitted (Assigned Branch Only)**: Student management & resume reading, read-only drive viewing, application review/status updates, interview scheduling/rescheduling/status/feedback, read-only offer viewing & letter download, attendance viewing/marking/updating, branch-scoped announcements, and branch-scoped dashboard/analytics.
+  - **Restricted (`403 Forbidden`)**: Cannot delete interviews, delete attendance records, create/modify/release/withdraw/delete offers, create/edit/delete/change status of placement drives, manage/verify companies, or manage other administrators.
+  - **Fail-Closed Behaviour**: Missing `BRANCH_ADMIN` branch context fails closed (`403`), and explicit cross-branch IDs or query filters return `403 Forbidden`.
 
 ### Module Communication Rules
 1. **Strict Repository Ownership**: Modules never inject another module's JPA repository directly; cross-module calls go through `@Service` boundaries.

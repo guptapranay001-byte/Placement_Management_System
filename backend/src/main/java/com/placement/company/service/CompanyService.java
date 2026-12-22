@@ -10,6 +10,8 @@ import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
 import com.placement.common.util.EmailNormalizer;
+import com.placement.common.util.SearchLikeSupport;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.company.dto.*;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanySize;
@@ -151,9 +153,7 @@ public class CompanyService {
             Pageable pageable
     ) {
         validateSort(pageable, ALLOWED_UNPROFILED_USER_SORT_PROPERTIES, ALLOWED_UNPROFILED_USER_SORT_LIST);
-        String searchPattern = (search == null || search.isBlank())
-                ? null
-                : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+        String searchPattern = SearchLikeSupport.toContainsPattern(search);
         Page<UnprofiledCompanyUserResponse> page = companyRepository
                 .findUnprofiledCompanyUsers(searchPattern, pageable)
                 .map(UnprofiledCompanyUserResponse::from);
@@ -275,17 +275,7 @@ public class CompanyService {
     }
 
     private void validateSort(Pageable pageable, Set<String> allowedProperties, String allowedList) {
-        if (pageable == null || pageable.getSort().isUnsorted()) {
-            return;
-        }
-        for (Sort.Order order : pageable.getSort()) {
-            String property = order.getProperty();
-            if (!allowedProperties.contains(property)) {
-                throw new BadRequestException(
-                        "Unsupported sort field '" + property + "'. Allowed fields: " + allowedList
-                );
-            }
-        }
+        SortValidationUtil.validateSort(pageable, allowedProperties, allowedList);
     }
 
     private Company findDetailedCompanyByUserId(Long userId) {

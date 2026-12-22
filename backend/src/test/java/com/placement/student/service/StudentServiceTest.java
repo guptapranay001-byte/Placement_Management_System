@@ -217,6 +217,75 @@ class StudentServiceTest {
     }
 
     @Test
+    void updateOwnProfile_resetsVerificationWhenNewlyProtectedAcademicAndEducationFieldsChange() {
+        when(studentRepository.existsByEnrollmentNumberIgnoreCaseAndIdNot("23BCON009", 55L)).thenReturn(false);
+        when(studentRepository.save(any(Student.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 1. totalBacklogs change
+        assertAcademicChangeResetsVerification(req -> req.getAcademicDetails().setTotalBacklogs(2));
+        // 2. gapYears change
+        assertAcademicChangeResetsVerification(req -> req.getEducationDetails().setGapYears(1));
+        // 3. tenthPassingYear change
+        assertAcademicChangeResetsVerification(req -> req.getEducationDetails().setTenthPassingYear(2020));
+        // 4. twelfthPassingYear change
+        assertAcademicChangeResetsVerification(req -> req.getEducationDetails().setTwelfthPassingYear(2022));
+        // 5. diplomaPassingYear null -> value and value -> null
+        assertAcademicChangeResetsVerification(req -> req.getEducationDetails().setDiplomaPassingYear(2024));
+        assertAcademicChangeResetsVerification(
+                base -> base.getEducationDetails().setDiplomaPassingYear(2024),
+                req -> req.getEducationDetails().setDiplomaPassingYear(null)
+        );
+        // 6. totalCredits null -> value and value -> null
+        assertAcademicChangeResetsVerification(req -> req.getEducationDetails().setTotalCredits(new BigDecimal("160.00")));
+        assertAcademicChangeResetsVerification(
+                base -> base.getEducationDetails().setTotalCredits(new BigDecimal("160.00")),
+                req -> req.getEducationDetails().setTotalCredits(null)
+        );
+
+        // 7. Unchanged values (including null totalBacklogs normalizing to activeBacklogs=0) preserve VERIFIED
+        Student existing = new Student();
+        existing.setId(55L);
+        existing.setUser(studentUser);
+        existing.setVerificationStatus(VerificationStatus.VERIFIED);
+        existing.setPlacementStatus(PlacementStatus.UNPLACED);
+        studentMapper.applyProfileRequest(existing, buildValidProfileRequest());
+
+        StudentProfileRequest unchanged = buildValidProfileRequest();
+        unchanged.getAcademicDetails().setTotalBacklogs(null);
+        unchanged.getEducationDetails().setGapYears(null);
+        when(studentRepository.findDetailedByUserId(11L)).thenReturn(Optional.of(existing));
+
+        StudentProfileResponse preserved = studentService.updateOwnProfile(11L, unchanged);
+        assertThat(preserved.getVerificationStatus()).isEqualTo(VerificationStatus.VERIFIED);
+    }
+
+    private void assertAcademicChangeResetsVerification(java.util.function.Consumer<StudentProfileRequest> mutator) {
+        assertAcademicChangeResetsVerification(req -> {}, mutator);
+    }
+
+    private void assertAcademicChangeResetsVerification(
+            java.util.function.Consumer<StudentProfileRequest> baselineMutator,
+            java.util.function.Consumer<StudentProfileRequest> updateMutator
+    ) {
+        StudentProfileRequest baseline = buildValidProfileRequest();
+        baselineMutator.accept(baseline);
+
+        Student existing = new Student();
+        existing.setId(55L);
+        existing.setUser(studentUser);
+        existing.setVerificationStatus(VerificationStatus.VERIFIED);
+        existing.setPlacementStatus(PlacementStatus.UNPLACED);
+        studentMapper.applyProfileRequest(existing, baseline);
+
+        StudentProfileRequest updateRequest = buildValidProfileRequest();
+        updateMutator.accept(updateRequest);
+
+        when(studentRepository.findDetailedByUserId(11L)).thenReturn(Optional.of(existing));
+        StudentProfileResponse response = studentService.updateOwnProfile(11L, updateRequest);
+        assertThat(response.getVerificationStatus()).isEqualTo(VerificationStatus.PENDING);
+    }
+
+    @Test
     void updateVerificationStatus_requiresRemarksWhenRejected() {
         when(adminScopeResolver.resolveForUser(1L)).thenReturn(superScope);
 

@@ -25,6 +25,8 @@ import com.placement.placement.repository.PlacementDriveRepository;
 import com.placement.placement.service.DriveEligibilityCalculator;
 import com.placement.resume.entity.Resume;
 import com.placement.resume.repository.ResumeRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.Student;
 import com.placement.student.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +38,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Set;
 
@@ -66,10 +69,12 @@ public class ApplicationService {
     private final ApplicationMapper applicationMapper;
     private final ApplicationProperties applicationProperties;
     private final ApplicationEventPublisher eventPublisher;
+    private final BranchAccessService branchAccessService;
+    private final Clock clock;
 
     @Transactional
     public ApplicationResponse applyToDrive(Long userId, ApplyDriveRequest request) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
 
         Student student = studentRepository.findByUserIdForUpdate(userId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -162,7 +167,7 @@ public class ApplicationService {
         }
 
         application.setStatus(ApplicationStatus.WITHDRAWN);
-        application.setWithdrawnAt(LocalDateTime.now());
+        application.setWithdrawnAt(LocalDateTime.now(clock));
         Application saved = applicationRepository.saveAndFlush(application);
         eventPublisher.publishEvent(PlacementNotificationEvent.applicationWithdrawn(saved));
         return applicationMapper.toResponse(saved, false);
@@ -170,6 +175,7 @@ public class ApplicationService {
 
     @Transactional(readOnly = true)
     public PagedResponse<ApplicationSummaryResponse> listApplicationsForAdmin(
+            Long actingUserId,
             Long driveId,
             Long studentId,
             Long companyId,
@@ -181,32 +187,50 @@ public class ApplicationService {
             String search,
             Pageable pageable
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
         validateSort(pageable);
         validateDateRange(appliedFrom, appliedTo);
+        if (scope.isBranchAdmin()) {
+            if (studentId != null) {
+                studentRepository.findById(studentId).ifPresent(student ->
+                        branchAccessService.assertCanAccessStudentBranch(scope, student.getBranch()));
+            }
+            if (driveId != null) {
+                driveRepository.findDetailedById(driveId).ifPresent(drive ->
+                        branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches()));
+            }
+        }
         Specification<Application> spec = ApplicationSpecifications.filterForAdmin(
-                driveId, studentId, companyId, status, branch, graduationYear, appliedFrom, appliedTo, search
+                driveId, studentId, companyId, status, effectiveBranch, graduationYear, appliedFrom, appliedTo, search
         );
         Page<ApplicationSummaryResponse> page = applicationRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
     }
 
     @Transactional(readOnly = true)
-    public ApplicationResponse getApplicationForAdmin(Long applicationId) {
+    public ApplicationResponse getApplicationForAdmin(Long actingUserId, Long applicationId) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Application application = findDetailedApplicationById(applicationId);
+        branchAccessService.assertCanAccessStudentBranch(scope, application.getStudent().getBranch());
         return applicationMapper.toResponse(application, true);
     }
 
     @Transactional
     public ApplicationResponse updateApplicationStatusByAdmin(
+            Long actingUserId,
             Long applicationId,
             UpdateApplicationStatusRequest request
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Application application = lockStudentThenApplication(applicationId);
+        branchAccessService.assertCanAccessStudentBranch(scope, application.getStudent().getBranch());
         return applyReviewerStatusUpdate(application, request);
     }
 
     @Transactional(readOnly = true)
     public PagedResponse<ApplicationSummaryResponse> listDriveApplicantsForAdmin(
+            Long actingUserId,
             Long driveId,
             ApplicationStatus status,
             String branch,
@@ -216,11 +240,16 @@ public class ApplicationService {
             String search,
             Pageable pageable
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
         validateSort(pageable);
         validateDateRange(appliedFrom, appliedTo);
-        requireDriveById(driveId);
+        PlacementDrive drive = requireDriveById(driveId);
+        if (scope.isBranchAdmin()) {
+            branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches());
+        }
         Specification<Application> spec = ApplicationSpecifications.filterForAdmin(
-                driveId, null, null, status, branch, graduationYear, appliedFrom, appliedTo, search
+                driveId, null, null, status, effectiveBranch, graduationYear, appliedFrom, appliedTo, search
         );
         Page<ApplicationSummaryResponse> page = applicationRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
@@ -300,6 +329,9 @@ public class ApplicationService {
 
         if (targetStatus == ApplicationStatus.WITHDRAWN) {
             throw new BadRequestException("Applications can only be withdrawn by the applying student");
+        }
+        if (targetStatus == ApplicationStatus.CANCELLED) {
+            throw new BadRequestException("Applications can only be cancelled when their placement drive is cancelled");
         }
         if (!currentStatus.canReviewerTransitionTo(targetStatus)) {
             throw new BadRequestException(

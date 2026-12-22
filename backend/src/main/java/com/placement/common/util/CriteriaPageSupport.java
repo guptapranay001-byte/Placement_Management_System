@@ -64,7 +64,7 @@ public final class CriteriaPageSupport {
 
         TypedQuery<Tuple> dataQuery = entityManager.createQuery(tupleQuery);
         if (pageable != null && pageable.isPaged()) {
-            dataQuery.setFirstResult((int) pageable.getOffset());
+            dataQuery.setFirstResult(SortValidationUtil.validateOffset(pageable));
             dataQuery.setMaxResults(pageable.getPageSize());
         }
 

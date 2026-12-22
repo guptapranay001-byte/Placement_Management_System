@@ -15,6 +15,7 @@ public final class SortValidationUtil {
     }
 
     public static void validateSort(Pageable pageable, Set<String> allowedProperties, String allowedList) {
+        validateOffset(pageable);
         if (pageable == null || pageable.getSort().isUnsorted()) {
             return;
         }
@@ -26,5 +27,16 @@ public final class SortValidationUtil {
                 );
             }
         }
+    }
+
+    public static int validateOffset(Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return 0;
+        }
+        long offset = pageable.getOffset();
+        if (offset < 0 || offset > Integer.MAX_VALUE) {
+            throw new BadRequestException("Requested page offset exceeds maximum supported range");
+        }
+        return (int) offset;
     }
 }

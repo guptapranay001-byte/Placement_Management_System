@@ -1,5 +1,6 @@
 package com.placement.company.repository;
 
+import com.placement.common.util.SearchLikeSupport;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanySize;
 import com.placement.company.entity.CompanyVerificationStatus;
@@ -32,9 +33,9 @@ public final class CompanySpecifications {
             if (industry != null && !industry.isBlank()) {
                 predicates.add(cb.equal(cb.lower(root.get("industry")), industry.trim().toLowerCase(Locale.ROOT)));
             }
-            if (location != null && !location.isBlank()) {
-                String locationPattern = "%" + location.trim().toLowerCase(Locale.ROOT) + "%";
-                predicates.add(cb.like(cb.lower(root.get("location")), locationPattern));
+            String locationPattern = SearchLikeSupport.toContainsPattern(location);
+            if (locationPattern != null) {
+                predicates.add(SearchLikeSupport.likeIgnoreCase(cb, root.get("location"), locationPattern));
             }
             if (companySize != null) {
                 predicates.add(cb.equal(root.get("companySize"), companySize));
@@ -42,18 +43,18 @@ public final class CompanySpecifications {
             if (verificationStatus != null) {
                 predicates.add(cb.equal(root.get("verificationStatus"), verificationStatus));
             }
-            if (search != null && !search.isBlank()) {
-                String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+            String pattern = SearchLikeSupport.toContainsPattern(search);
+            if (pattern != null) {
                 Join<Object, Object> userJoin = root.join("user");
                 predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("companyName")), pattern),
-                        cb.like(cb.lower(root.get("industry")), pattern),
-                        cb.like(cb.lower(root.get("location")), pattern),
-                        cb.like(cb.lower(root.get("contactEmail")), pattern),
-                        cb.like(cb.lower(root.get("recruiterInfo").get("name")), pattern),
-                        cb.like(cb.lower(root.get("recruiterInfo").get("email")), pattern),
-                        cb.like(cb.lower(userJoin.get("fullName")), pattern),
-                        cb.like(cb.lower(userJoin.get("email")), pattern)
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("companyName"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("industry"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("location"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("contactEmail"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("recruiterInfo").get("name"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("recruiterInfo").get("email"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, userJoin.get("fullName"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, userJoin.get("email"), pattern)
                 ));
             }
 

@@ -2,6 +2,7 @@ package com.placement.dashboard.repository;
 
 import com.placement.application.entity.ApplicationStatus;
 import com.placement.common.exception.BadRequestException;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.dashboard.dto.AnalyticsFilter;
 import com.placement.dashboard.dto.ApplicationAnalyticsResponse.BranchBreakdown;
 import com.placement.dashboard.dto.ApplicationAnalyticsResponse.CompanyBreakdown;
@@ -177,6 +178,14 @@ public class AnalyticsQueryRepository {
     // --- Company Analytics ---
 
     public Page<CompanyHeaderRow> fetchFilteredCompanyPage(AnalyticsFilter filter, Pageable pageable) {
+        return fetchFilteredCompanyPage(filter, pageable, false);
+    }
+
+    public Page<CompanyHeaderRow> fetchFilteredCompanyPage(
+            AnalyticsFilter filter,
+            Pageable pageable,
+            boolean restrictToBranch
+    ) {
         StringBuilder whereClause = new StringBuilder(" where 1=1 ");
         Map<String, Object> params = new LinkedHashMap<>();
         if (filter.companyId() != null) {
@@ -186,6 +195,27 @@ public class AnalyticsQueryRepository {
         if (filter.driveId() != null) {
             whereClause.append(" and exists (select 1 from PlacementDrive pd where pd.company.id = c.id and pd.id = :driveId) ");
             params.put("driveId", filter.driveId());
+        }
+        if (restrictToBranch && StringUtils.hasText(filter.branch())) {
+            String branchCode = filter.branch().trim().toUpperCase(Locale.ROOT);
+            params.put("companyBranch", branchCode);
+            whereClause.append("""
+                     and (
+                        exists (
+                            select 1 from PlacementDrive pdBranch
+                            join pdBranch.eligibleBranches eb
+                            where pdBranch.company.id = c.id
+                              and upper(eb) = :companyBranch
+                        )
+                        or exists (
+                            select 1 from Application aBranch
+                            join aBranch.drive dBranch
+                            join aBranch.student sBranch
+                            where dBranch.company.id = c.id
+                              and sBranch.branch = :companyBranch
+                        )
+                     )
+                    """);
         }
 
         String countJpql = "select count(c.id) from Company c " + whereClause;
@@ -201,7 +231,7 @@ public class AnalyticsQueryRepository {
         TypedQuery<Tuple> dataQuery = entityManager.createQuery(dataJpql, Tuple.class);
         params.forEach(dataQuery::setParameter);
         if (pageable.isPaged()) {
-            dataQuery.setFirstResult((int) pageable.getOffset());
+            dataQuery.setFirstResult(SortValidationUtil.validateOffset(pageable));
             dataQuery.setMaxResults(pageable.getPageSize());
         }
 
@@ -609,7 +639,8 @@ public class AnalyticsQueryRepository {
                     count(case when a.status = :shortlisted then 1 end),
                     count(case when a.status = :rejected then 1 end),
                     count(case when a.status = :selected then 1 end),
-                    count(case when a.status = :withdrawn then 1 end)
+                    count(case when a.status = :withdrawn then 1 end),
+                    count(case when a.status = :cancelled then 1 end)
                 from Application a
                 """);
         if (joinStudent) {
@@ -626,6 +657,7 @@ public class AnalyticsQueryRepository {
         params.put("rejected", ApplicationStatus.REJECTED);
         params.put("selected", ApplicationStatus.SELECTED);
         params.put("withdrawn", ApplicationStatus.WITHDRAWN);
+        params.put("cancelled", ApplicationStatus.CANCELLED);
         if (joinStudent) {
             appendStudentCohortPredicates(jpql, params, filter, "s", false);
         }
@@ -640,7 +672,8 @@ public class AnalyticsQueryRepository {
                 toLong(t.get(3)),
                 toLong(t.get(4)),
                 toLong(t.get(5)),
-                toLong(t.get(6))
+                toLong(t.get(6)),
+                toLong(t.get(7))
         );
     }
 
@@ -653,7 +686,8 @@ public class AnalyticsQueryRepository {
                     count(case when a.status = :shortlisted then 1 end),
                     count(case when a.status = :selected then 1 end),
                     count(case when a.status = :rejected then 1 end),
-                    count(case when a.status = :withdrawn then 1 end)
+                    count(case when a.status = :withdrawn then 1 end),
+                    count(case when a.status = :cancelled then 1 end)
                 from Application a
                 join a.student s
                 """);
@@ -666,6 +700,7 @@ public class AnalyticsQueryRepository {
         params.put("selected", ApplicationStatus.SELECTED);
         params.put("rejected", ApplicationStatus.REJECTED);
         params.put("withdrawn", ApplicationStatus.WITHDRAWN);
+        params.put("cancelled", ApplicationStatus.CANCELLED);
         appendStudentCohortPredicates(jpql, params, filter, "s", false);
         appendDriveCompanyPredicates(jpql, params, filter, joinDrive ? "d" : "a.drive");
         appendDateRangePredicates(jpql, params, filter, "a.appliedAt");
@@ -679,6 +714,7 @@ public class AnalyticsQueryRepository {
                         .selected(toLong(t.get(3)))
                         .rejected(toLong(t.get(4)))
                         .withdrawn(toLong(t.get(5)))
+                        .cancelled(toLong(t.get(6)))
                         .build())
                 .toList();
     }
@@ -693,7 +729,8 @@ public class AnalyticsQueryRepository {
                     count(case when a.status = :shortlisted then 1 end),
                     count(case when a.status = :selected then 1 end),
                     count(case when a.status = :rejected then 1 end),
-                    count(case when a.status = :withdrawn then 1 end)
+                    count(case when a.status = :withdrawn then 1 end),
+                    count(case when a.status = :cancelled then 1 end)
                 from Application a
                 join a.drive d
                 join d.company c
@@ -707,6 +744,7 @@ public class AnalyticsQueryRepository {
         params.put("selected", ApplicationStatus.SELECTED);
         params.put("rejected", ApplicationStatus.REJECTED);
         params.put("withdrawn", ApplicationStatus.WITHDRAWN);
+        params.put("cancelled", ApplicationStatus.CANCELLED);
         if (joinStudent) {
             appendStudentCohortPredicates(jpql, params, filter, "s", false);
         }
@@ -723,6 +761,7 @@ public class AnalyticsQueryRepository {
                         .selected(toLong(t.get(4)))
                         .rejected(toLong(t.get(5)))
                         .withdrawn(toLong(t.get(6)))
+                        .cancelled(toLong(t.get(7)))
                         .build())
                 .toList();
     }
@@ -962,7 +1001,8 @@ public class AnalyticsQueryRepository {
             long shortlisted,
             long rejected,
             long selected,
-            long withdrawn
+            long withdrawn,
+            long cancelled
     ) {
     }
 }

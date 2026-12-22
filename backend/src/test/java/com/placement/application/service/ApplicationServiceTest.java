@@ -24,6 +24,9 @@ import com.placement.placement.repository.PlacementDriveRepository;
 import com.placement.placement.service.DriveEligibilityCalculator;
 import com.placement.resume.entity.Resume;
 import com.placement.resume.repository.ResumeRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.AdminScopeResolver;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -40,6 +43,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.Set;
@@ -64,6 +68,8 @@ class ApplicationServiceTest {
     private ResumeRepository resumeRepository;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private AdminScopeResolver adminScopeResolver;
 
     private ApplicationProperties applicationProperties;
     private ApplicationService applicationService;
@@ -85,8 +91,12 @@ class ApplicationServiceTest {
                 new DriveEligibilityCalculator(),
                 new ApplicationMapper(),
                 applicationProperties,
-                eventPublisher
+                eventPublisher,
+                new BranchAccessService(adminScopeResolver),
+                Clock.systemDefaultZone()
         );
+        lenient().when(adminScopeResolver.resolveForUser(1L))
+                .thenReturn(new AdminScope(1L, UserRole.SUPER_ADMIN, null));
 
         User studentUser = new User();
         studentUser.setId(10L);
@@ -334,14 +344,14 @@ class ApplicationServiceTest {
         // Cannot skip from APPLIED directly to SELECTED
         UpdateApplicationStatusRequest skipToSelected = new UpdateApplicationStatusRequest();
         skipToSelected.setStatus(ApplicationStatus.SELECTED);
-        assertThatThrownBy(() -> applicationService.updateApplicationStatusByAdmin(500L, skipToSelected))
+        assertThatThrownBy(() -> applicationService.updateApplicationStatusByAdmin(1L, 500L, skipToSelected))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Invalid status transition");
 
         // Reviewer cannot set WITHDRAWN
         UpdateApplicationStatusRequest forceWithdraw = new UpdateApplicationStatusRequest();
         forceWithdraw.setStatus(ApplicationStatus.WITHDRAWN);
-        assertThatThrownBy(() -> applicationService.updateApplicationStatusByAdmin(500L, forceWithdraw))
+        assertThatThrownBy(() -> applicationService.updateApplicationStatusByAdmin(1L, 500L, forceWithdraw))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("applying student");
 
@@ -349,14 +359,14 @@ class ApplicationServiceTest {
         UpdateApplicationStatusRequest reviewReq = new UpdateApplicationStatusRequest();
         reviewReq.setStatus(ApplicationStatus.UNDER_REVIEW);
         reviewReq.setRemarks("Strong backend projects");
-        ApplicationResponse reviewed = applicationService.updateApplicationStatusByAdmin(500L, reviewReq);
+        ApplicationResponse reviewed = applicationService.updateApplicationStatusByAdmin(1L, 500L, reviewReq);
         assertThat(reviewed.getStatus()).isEqualTo(ApplicationStatus.UNDER_REVIEW);
         assertThat(reviewed.getRemarks()).isEqualTo("Strong backend projects");
 
         // UNDER_REVIEW -> REJECTED requires non-blank rejectionReason
         UpdateApplicationStatusRequest missingReasonReject = new UpdateApplicationStatusRequest();
         missingReasonReject.setStatus(ApplicationStatus.REJECTED);
-        assertThatThrownBy(() -> applicationService.updateApplicationStatusByAdmin(500L, missingReasonReject))
+        assertThatThrownBy(() -> applicationService.updateApplicationStatusByAdmin(1L, 500L, missingReasonReject))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Rejection reason is required");
 
@@ -364,14 +374,14 @@ class ApplicationServiceTest {
         UpdateApplicationStatusRequest rejectReq = new UpdateApplicationStatusRequest();
         rejectReq.setStatus(ApplicationStatus.REJECTED);
         rejectReq.setRejectionReason("Did not meet coding cutoff");
-        ApplicationResponse rejected = applicationService.updateApplicationStatusByAdmin(500L, rejectReq);
+        ApplicationResponse rejected = applicationService.updateApplicationStatusByAdmin(1L, 500L, rejectReq);
         assertThat(rejected.getStatus()).isEqualTo(ApplicationStatus.REJECTED);
         assertThat(rejected.getRejectionReason()).isEqualTo("Did not meet coding cutoff");
 
         // Cannot reopen REJECTED
         UpdateApplicationStatusRequest reopen = new UpdateApplicationStatusRequest();
         reopen.setStatus(ApplicationStatus.SHORTLISTED);
-        assertThatThrownBy(() -> applicationService.updateApplicationStatusByAdmin(500L, reopen))
+        assertThatThrownBy(() -> applicationService.updateApplicationStatusByAdmin(1L, 500L, reopen))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Invalid status transition");
     }

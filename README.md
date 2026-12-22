@@ -48,7 +48,7 @@ Major user roles: `SUPER_ADMIN`, `BRANCH_ADMIN`, `STUDENT`, and `COMPANY`.
 | Role | Implemented Capabilities |
 | :--- | :--- |
 | **`SUPER_ADMIN`** | Create and manage `BRANCH_ADMIN` accounts (`/api/v1/admin/users`); create/manage/verify/delete students across all 8 branches; manage/verify/activate/deactivate companies; create/edit/publish/close/delete placement drives with multi-branch selection; oversee applications, interviews, offers, attendance, announcements, notifications, dashboards, and analytics reports |
-| **`BRANCH_ADMIN`** | Branch-scoped student management (list, create, edit, verification status, placement status, and same-branch student resume viewing/downloading; deletion remains `SUPER_ADMIN`-only); read-only branch-scoped placement drive listing & details; branch-scoped dashboard; notifications |
+| **`BRANCH_ADMIN`** | Assigned-branch operational management (fail-closed `User.branch`): student management (list, create, edit, verification/placement status, same-branch resume view/download; no deletion); read-only branch-eligible drives; view/update branch applications; schedule/reschedule/update/feedback on branch interviews (no deletion); read-only branch offers; view/mark/update branch attendance (no deletion); branch-scoped announcements; branch-scoped dashboard & analytics; notifications (no company, drive, or admin management) |
 | **`STUDENT`** | Institutional email registration (`@jecrc.ac.in`), portal login, profile & academic record management, versioned PDF resume management, branch-scoped open placement drives, direct drive details, live eligibility evaluation, application submission/tracking/withdrawal, interviews, offers, attendance, and notifications |
 | **`COMPANY`** | Company registration and portal login, company profile & recruiter information management, viewing drive applicants, updating application review statuses, scheduling interviews & submitting evaluation feedback, releasing offers & uploading offer letters, company dashboard, and notifications |
 
@@ -115,7 +115,8 @@ Placement_Management_System_HCL/
 ├── database/
 │   ├── README.md
 │   ├── schema.sql              # Reference MySQL 8 schema
-│   └── migrations/             # Guarded Phase 1–3 SQL migrations & rollbacks
+│   ├── schema_migration_history.sql # Optional manual migration ledger DDL pattern
+│   └── migrations/             # Historical Phase 1–3 scripts & reusable PT-014/PT-021 index migrations
 └── docs/
     ├── api-documentation.md
     ├── architecture.md
@@ -198,12 +199,11 @@ npm --prefix frontend run build
 * **Schema**: `placement_management` (MySQL 8.x).
 * **Reference DDL**: [`database/schema.sql`](database/schema.sql) and [`database/README.md`](database/README.md).
 * **Table Ownership**: Documented in [docs/database-design.md](docs/database-design.md).
-* **Migrations** (`database/migrations/`):
-  * `phase1_branch_reconciliation.sql`
-  * `phase2_admin_hierarchy.sql` & `phase2_admin_hierarchy_rollback.sql`
-  * `phase3_branch_ai_to_aids.sql` & `phase3_branch_ai_to_aids_rollback.sql`
-  * `phase7b_pt014_indexes.sql` & `phase7b_pt014_indexes_rollback.sql`
-* **Safe Workflow**: `application.properties` defaults to `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}`. All schema, constraint, and index changes must use reviewed, versioned SQL migrations after a `mysqldump` backup—not Hibernate `ddl-auto=update`. Never run unreviewed destructive DDL on live data.
+* **Migrations** (`database/migrations/` — see [`database/README.md`](database/README.md) for full classification and verification steps):
+  * *Historical, data-dependent reconciliation (do not run on fresh DBs or blindly rerun)*: `phase1_branch_reconciliation.sql`, `phase2_admin_hierarchy.sql` (`_rollback.sql`), `phase3_branch_ai_to_aids.sql` (`_rollback.sql`)
+  * *Reusable, idempotent additive indexes (safe to rerun)*: `phase7b_pt014_indexes.sql` (`_rollback.sql`), `phase7c_pt021_indexes.sql` (`_rollback.sql`)
+  * *Optional manual ledger pattern (no Flyway/Liquibase)*: [`database/schema_migration_history.sql`](database/schema_migration_history.sql)
+* **Safe Workflow**: `application.properties` defaults to `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}` (`application-test.properties` retains `create-drop` for isolated H2 tests). All schema, constraint, and index changes must use reviewed, versioned SQL migrations after a `mysqldump` backup—not Hibernate `ddl-auto=update`. Never run unreviewed destructive DDL on live data.
 
 ---
 

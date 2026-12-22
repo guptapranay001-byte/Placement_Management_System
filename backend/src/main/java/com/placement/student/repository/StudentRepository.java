@@ -15,6 +15,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.lang.Nullable;
 
+import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface StudentRepository
@@ -52,6 +55,24 @@ public interface StudentRepository
 
     boolean existsByEnrollmentNumberIgnoreCaseAndIdNot(String enrollmentNumber, Long id);
 
+    @Query("""
+            select s from Student s
+            join fetch s.user u
+            where u.enabled = true
+              and u.role = com.placement.auth.entity.UserRole.STUDENT
+              and s.verificationStatus = com.placement.student.entity.VerificationStatus.VERIFIED
+              and s.placementStatus = com.placement.student.entity.PlacementStatus.UNPLACED
+              and s.cgpa >= :minCgpa
+              and s.activeBacklogs <= :maxActiveBacklogs
+              and (:filterByYear = false or s.graduationYear in :graduationYears)
+            """)
+    List<Student> findEligibleCandidatesForDrive(
+            @Param("minCgpa") BigDecimal minCgpa,
+            @Param("maxActiveBacklogs") Integer maxActiveBacklogs,
+            @Param("filterByYear") boolean filterByYear,
+            @Param("graduationYears") Collection<Integer> graduationYears
+    );
+
     @Query(
             value = """
                     select u from User u
@@ -60,8 +81,8 @@ public interface StudentRepository
                       and not exists (select 1 from Student s where s.user.id = u.id)
                       and (:branch is null or u.branch = :branch)
                       and (:searchPattern is null
-                           or lower(u.fullName) like :searchPattern
-                           or lower(u.email) like :searchPattern)
+                           or lower(u.fullName) like :searchPattern escape '\\'
+                           or lower(u.email) like :searchPattern escape '\\')
                     """,
             countQuery = """
                     select count(u) from User u
@@ -70,8 +91,8 @@ public interface StudentRepository
                       and not exists (select 1 from Student s where s.user.id = u.id)
                       and (:branch is null or u.branch = :branch)
                       and (:searchPattern is null
-                           or lower(u.fullName) like :searchPattern
-                           or lower(u.email) like :searchPattern)
+                           or lower(u.fullName) like :searchPattern escape '\\'
+                           or lower(u.email) like :searchPattern escape '\\')
                     """
     )
     Page<User> findUnprofiledStudentUsers(

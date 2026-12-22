@@ -1,5 +1,6 @@
 package com.placement.offer.repository;
 
+import com.placement.common.util.SearchLikeSupport;
 import com.placement.offer.entity.Offer;
 import com.placement.offer.entity.OfferStatus;
 import com.placement.placement.entity.EmploymentType;
@@ -53,6 +54,7 @@ public final class OfferSpecifications {
             LocalDateTime expiryFrom,
             LocalDateTime expiryTo,
             String search,
+            String branch,
             LocalDateTime referenceTime
     ) {
         return (root, query, cb) -> {
@@ -62,6 +64,12 @@ public final class OfferSpecifications {
             }
             if (companyId != null) {
                 predicates.add(cb.equal(root.get("application").get("drive").get("company").get("id"), companyId));
+            }
+            if (branch != null && !branch.isBlank()) {
+                predicates.add(cb.equal(
+                        root.get("application").get("student").get("branch"),
+                        branch.trim().toUpperCase(Locale.ROOT)
+                ));
             }
             addCommonPredicates(
                     root, cb, predicates, driveId, status, employmentType, minCtcLpa, maxCtcLpa,
@@ -139,16 +147,16 @@ public final class OfferSpecifications {
         if (expiryTo != null) {
             predicates.add(cb.lessThanOrEqualTo(root.get("offerExpiryDate"), expiryTo));
         }
-        if (search != null && !search.isBlank()) {
-            String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+        String pattern = SearchLikeSupport.toContainsPattern(search);
+        if (pattern != null) {
             Join<Object, Object> appJoin = root.join("application");
             Join<Object, Object> studentJoin = appJoin.join("student");
             Join<Object, Object> userJoin = studentJoin.join("user");
             predicates.add(cb.or(
-                    cb.like(cb.lower(userJoin.get("fullName")), pattern),
-                    cb.like(cb.lower(userJoin.get("email")), pattern),
-                    cb.like(cb.lower(studentJoin.get("enrollmentNumber")), pattern),
-                    cb.like(cb.lower(root.get("jobTitle")), pattern)
+                    SearchLikeSupport.likeIgnoreCase(cb, userJoin.get("fullName"), pattern),
+                    SearchLikeSupport.likeIgnoreCase(cb, userJoin.get("email"), pattern),
+                    SearchLikeSupport.likeIgnoreCase(cb, studentJoin.get("enrollmentNumber"), pattern),
+                    SearchLikeSupport.likeIgnoreCase(cb, root.get("jobTitle"), pattern)
             ));
         }
     }

@@ -1,15 +1,25 @@
 package com.placement.placement.service;
 
+import com.placement.application.entity.ApplicationStatus;
 import com.placement.application.repository.ApplicationRepository;
 import com.placement.auth.entity.DepartmentBranch;
+import com.placement.auth.entity.User;
 import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.company.entity.Company;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.company.repository.CompanyRepository;
+import com.placement.interview.entity.Interview;
+import com.placement.interview.entity.InterviewStatus;
+import com.placement.interview.repository.InterviewRepository;
+import com.placement.notification.event.PlacementNotificationEvent;
+import com.placement.offer.entity.Offer;
+import com.placement.offer.entity.OfferStatus;
+import com.placement.offer.repository.OfferRepository;
 import com.placement.placement.dto.*;
 import com.placement.placement.entity.DriveStatus;
 import com.placement.placement.entity.EmploymentType;
@@ -22,6 +32,7 @@ import com.placement.security.BranchAccessService;
 import com.placement.student.entity.Student;
 import com.placement.student.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -30,7 +41,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -90,10 +105,19 @@ public class PlacementDriveService {
     private final DriveEligibilityCalculator eligibilityCalculator;
     private final BranchAccessService branchAccessService;
     private final ApplicationRepository applicationRepository;
+    private final InterviewRepository interviewRepository;
+    private final OfferRepository offerRepository;
+    private final ApplicationEventPublisher eventPublisher;
+    private final Clock clock;
+
+    private static final List<InterviewStatus> CANCELLABLE_INTERVIEW_STATUSES = List.of(
+            InterviewStatus.SCHEDULED,
+            InterviewStatus.RESCHEDULED
+    );
 
     @Transactional
     public PlacementDriveResponse createDrive(PlacementDriveRequest request) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         Company company = requireEligibleCompany(request.getCompanyId());
 
         DriveStatus initialStatus = request.getStatus() != null ? request.getStatus() : DriveStatus.DRAFT;
@@ -109,6 +133,9 @@ public class PlacementDriveService {
         drive.setStatus(initialStatus);
 
         PlacementDrive saved = driveRepository.save(drive);
+        if (saved.getStatus() == DriveStatus.OPEN) {
+            publishDriveOpenedEvent(saved, now);
+        }
         return driveMapper.toResponse(saved, now);
     }
 
@@ -128,7 +155,7 @@ public class PlacementDriveService {
         AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
         validateSort(pageable, ALLOWED_ADMIN_SORT_PROPERTIES, ALLOWED_ADMIN_SORT_LIST);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         Specification<PlacementDrive> spec = PlacementDriveSpecifications.filterForAdmin(
                 companyId, status, workMode, employmentType, effectiveBranch, graduationYear, minCtcLpa, search
         );
@@ -147,40 +174,74 @@ public class PlacementDriveService {
             );
         }
         branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches());
-        return driveMapper.toResponse(drive, LocalDateTime.now());
+        return driveMapper.toResponse(drive, LocalDateTime.now(clock));
     }
 
     @Transactional
     public PlacementDriveResponse updateDrive(Long driveId, PlacementDriveRequest request) {
-        LocalDateTime now = LocalDateTime.now();
-        PlacementDrive drive = findDetailedDriveById(driveId);
-        if (drive.getStatus() == DriveStatus.COMPLETED || drive.getStatus() == DriveStatus.CANCELLED) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        PlacementDrive preloadedDrive = findDetailedDriveById(driveId);
+        DriveStatus targetStatus = request.getStatus() != null ? request.getStatus() : preloadedDrive.getStatus();
+        if (targetStatus == DriveStatus.CANCELLED) {
+            Set<Long> lockedStudentIds = lockStudentsForDriveInOrder(driveId);
+            driveRepository.lockById(driveId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Placement drive not found with id: " + driveId));
+            PlacementDrive lockedDrive = findDetailedDriveById(driveId);
+            if (lockedDrive.getStatus() == DriveStatus.CANCELLED) {
+                return driveMapper.toResponse(lockedDrive, now);
+            }
+            if (lockedDrive.getStatus() == DriveStatus.COMPLETED) {
+                throw new BadRequestException("Completed or cancelled placement drives cannot be updated");
+            }
+            Company company = requireEligibleCompany(request.getCompanyId());
+            validateStatusTransition(
+                    lockedDrive.getStatus(), targetStatus, company, request.getApplicationClosingDate(), now
+            );
+            validateDates(request.getApplicationOpeningDate(), request.getApplicationClosingDate(), now, false);
+            validateCompensation(request);
+
+            driveMapper.applyRequest(lockedDrive, company, request);
+            lockedDrive.setStatus(DriveStatus.CANCELLED);
+            PlacementDrive saved = driveRepository.saveAndFlush(lockedDrive);
+            cascadeDriveCancellation(saved.getId(), lockedStudentIds, now);
+            eventPublisher.publishEvent(PlacementNotificationEvent.driveCancelled(saved));
+            return driveMapper.toResponse(saved, now);
+        }
+
+        if (preloadedDrive.getStatus() == DriveStatus.COMPLETED || preloadedDrive.getStatus() == DriveStatus.CANCELLED) {
             throw new BadRequestException("Completed or cancelled placement drives cannot be updated");
         }
 
+        DriveStatus previousStatus = preloadedDrive.getStatus();
         Company company = requireEligibleCompany(request.getCompanyId());
-        DriveStatus targetStatus = request.getStatus() != null ? request.getStatus() : drive.getStatus();
-        validateStatusTransition(drive.getStatus(), targetStatus, company, request.getApplicationClosingDate(), now);
+        validateStatusTransition(previousStatus, targetStatus, company, request.getApplicationClosingDate(), now);
 
         boolean requireFutureClosing = targetStatus == DriveStatus.OPEN || targetStatus == DriveStatus.DRAFT;
         validateDates(request.getApplicationOpeningDate(), request.getApplicationClosingDate(), now, requireFutureClosing);
         validateCompensation(request);
 
-        driveMapper.applyRequest(drive, company, request);
-        drive.setStatus(targetStatus);
+        driveMapper.applyRequest(preloadedDrive, company, request);
+        preloadedDrive.setStatus(targetStatus);
 
-        PlacementDrive saved = driveRepository.save(drive);
+        PlacementDrive saved = driveRepository.save(preloadedDrive);
+        publishDriveStatusTransitionEvent(previousStatus, targetStatus, saved, now);
         return driveMapper.toResponse(saved, now);
     }
 
     @Transactional
     public PlacementDriveResponse updateDriveStatus(Long driveId, DriveStatusUpdateRequest request) {
-        LocalDateTime now = LocalDateTime.now();
-        PlacementDrive drive = findDetailedDriveById(driveId);
+        LocalDateTime now = LocalDateTime.now(clock);
         DriveStatus targetStatus = request.getStatus();
 
+        if (targetStatus == DriveStatus.CANCELLED) {
+            PlacementDrive cancelled = cancelDriveWithCascade(driveId, now);
+            return driveMapper.toResponse(cancelled, now);
+        }
+
+        PlacementDrive drive = findDetailedDriveById(driveId);
+        DriveStatus previousStatus = drive.getStatus();
         validateStatusTransition(
-                drive.getStatus(),
+                previousStatus,
                 targetStatus,
                 drive.getCompany(),
                 drive.getApplicationClosingDate(),
@@ -189,7 +250,148 @@ public class PlacementDriveService {
 
         drive.setStatus(targetStatus);
         PlacementDrive saved = driveRepository.save(drive);
+        publishDriveStatusTransitionEvent(previousStatus, targetStatus, saved, now);
         return driveMapper.toResponse(saved, now);
+    }
+
+    private PlacementDrive cancelDriveWithCascade(Long driveId, LocalDateTime now) {
+        Set<Long> lockedStudentIds = lockStudentsForDriveInOrder(driveId);
+        driveRepository.lockById(driveId)
+                .orElseThrow(() -> new ResourceNotFoundException("Placement drive not found with id: " + driveId));
+        PlacementDrive drive = findDetailedDriveById(driveId);
+
+        if (drive.getStatus() == DriveStatus.CANCELLED) {
+            return drive;
+        }
+        validateStatusTransition(
+                drive.getStatus(),
+                DriveStatus.CANCELLED,
+                drive.getCompany(),
+                drive.getApplicationClosingDate(),
+                now
+        );
+
+        drive.setStatus(DriveStatus.CANCELLED);
+        PlacementDrive saved = driveRepository.saveAndFlush(drive);
+        cascadeDriveCancellation(saved.getId(), lockedStudentIds, now);
+        eventPublisher.publishEvent(PlacementNotificationEvent.driveCancelled(saved));
+        return saved;
+    }
+
+    private Set<Long> lockStudentsForDriveInOrder(Long driveId) {
+        // Acquire Student locks ascending before PlacementDrive -> Interview -> Offer to prevent AB-BA deadlocks.
+        List<Long> studentIds = applicationRepository.findDistinctStudentIdsByDriveId(driveId);
+        Set<Long> lockedStudentIds = new HashSet<>();
+        if (studentIds == null || studentIds.isEmpty()) {
+            return lockedStudentIds;
+        }
+        for (Long studentId : studentIds) {
+            if (studentRepository.findByIdForUpdate(studentId).isPresent()) {
+                lockedStudentIds.add(studentId);
+            }
+        }
+        return lockedStudentIds;
+    }
+
+    private void cascadeDriveCancellation(Long driveId, Set<Long> lockedStudentIds, LocalDateTime now) {
+        assertNoUnlockedActiveWorkflowRows(driveId, lockedStudentIds);
+
+        // Lock order: Student (asc) -> PlacementDrive -> Application (asc) -> Interview (asc) -> Offer (asc).
+        List<Long> cancellableAppIds = applicationRepository.findIdsByDriveIdAndStatusIn(
+                driveId, ApplicationStatus.driveCancellableStatuses()
+        );
+        if (cancellableAppIds != null) {
+            for (Long applicationId : cancellableAppIds) {
+                if (applicationRepository.lockById(applicationId).isEmpty()) {
+                    continue;
+                }
+                applicationRepository.findDetailedById(applicationId).ifPresent(application -> {
+                    if (!application.getStatus().isCancellableOnDriveCancel()) {
+                        return;
+                    }
+                    if (application.getStatus() == ApplicationStatus.SELECTED
+                            && offerRepository.existsByApplicationIdAndStatus(applicationId, OfferStatus.ACCEPTED)) {
+                        return;
+                    }
+                    application.setStatus(ApplicationStatus.CANCELLED);
+                    var savedApplication = applicationRepository.saveAndFlush(application);
+                    eventPublisher.publishEvent(
+                            PlacementNotificationEvent.applicationStatusChanged(savedApplication, ApplicationStatus.CANCELLED)
+                    );
+                });
+            }
+        }
+
+        List<Long> interviewIds = interviewRepository.findIdsByDriveIdAndStatusIn(
+                driveId, CANCELLABLE_INTERVIEW_STATUSES
+        );
+        if (interviewIds != null) {
+            for (Long interviewId : interviewIds) {
+                if (interviewRepository.lockById(interviewId).isEmpty()) {
+                    continue;
+                }
+                interviewRepository.findDetailedById(interviewId).ifPresent(interview -> {
+                    if (interview.getStatus().isScheduleEditable()) {
+                        interview.setStatus(InterviewStatus.CANCELLED);
+                        Interview savedInterview = interviewRepository.saveAndFlush(interview);
+                        eventPublisher.publishEvent(PlacementNotificationEvent.interviewCancelled(savedInterview));
+                    }
+                });
+            }
+        }
+
+        List<Long> pendingOfferIds = offerRepository.findIdsByDriveIdAndStatus(driveId, OfferStatus.PENDING);
+        if (pendingOfferIds != null) {
+            for (Long offerId : pendingOfferIds) {
+                if (offerRepository.lockOfferById(offerId).isEmpty()) {
+                    continue;
+                }
+                offerRepository.findDetailedById(offerId).ifPresent(offer -> {
+                    if (offer.getStatus() == OfferStatus.PENDING && offer.effectiveStatus(now) == OfferStatus.PENDING) {
+                        offer.setStatus(OfferStatus.WITHDRAWN);
+                        offer.setWithdrawnAt(now);
+                        offer.setUpdatedAt(now);
+                        Offer savedOffer = offerRepository.saveAndFlush(offer);
+                        eventPublisher.publishEvent(PlacementNotificationEvent.offerWithdrawn(savedOffer, true));
+                    }
+                });
+            }
+        }
+    }
+
+    private void assertNoUnlockedActiveWorkflowRows(Long driveId, Set<Long> lockedStudentIds) {
+        List<Long> applicationStudents = applicationRepository.findDistinctStudentIdsByDriveId(driveId);
+        if (applicationStudents != null) {
+            for (Long studentId : applicationStudents) {
+                if (!lockedStudentIds.contains(studentId)) {
+                    throw new DuplicateResourceException(
+                            "Concurrent application activity detected while cancelling placement drive; please retry"
+                    );
+                }
+            }
+        }
+        List<Long> activeInterviewStudents = interviewRepository.findStudentIdsByDriveIdAndStatusIn(
+                driveId, CANCELLABLE_INTERVIEW_STATUSES
+        );
+        if (activeInterviewStudents != null) {
+            for (Long studentId : activeInterviewStudents) {
+                if (!lockedStudentIds.contains(studentId)) {
+                    throw new DuplicateResourceException(
+                            "Concurrent interview activity detected while cancelling placement drive; please retry"
+                    );
+                }
+            }
+        }
+        List<Long> pendingOfferStudents = offerRepository.findStudentIdsByDriveIdAndStatus(driveId, OfferStatus.PENDING);
+        if (pendingOfferStudents != null) {
+            for (Long studentId : pendingOfferStudents) {
+                if (!lockedStudentIds.contains(studentId)) {
+                    throw new DuplicateResourceException(
+                            "Concurrent offer activity detected while cancelling placement drive; please retry"
+                    );
+                }
+            }
+        }
     }
 
     @Transactional
@@ -237,7 +439,7 @@ public class PlacementDriveService {
             }
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         Specification<PlacementDrive> spec = PlacementDriveSpecifications.filterOpenForStudents(
                 now, workMode, employmentType, authoritativeBranch.getCode(), graduationYear, search
         );
@@ -255,7 +457,7 @@ public class PlacementDriveService {
 
         DepartmentBranch authoritativeBranch = requireAuthoritativeStudentBranch(student);
         PlacementDrive drive = findDetailedDriveById(driveId);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
 
         boolean companyEligible = drive.getCompany() != null
                 && drive.getCompany().getVerificationStatus() == CompanyVerificationStatus.VERIFIED
@@ -290,12 +492,82 @@ public class PlacementDriveService {
             );
         }
 
-        return eligibilityCalculator.evaluate(student, drive, LocalDateTime.now());
+        return eligibilityCalculator.evaluate(student, drive, LocalDateTime.now(clock));
     }
 
     @Transactional
     public int closeExpiredOpenDrives() {
-        return driveRepository.closeExpiredOpenDrives(LocalDateTime.now());
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<Long> expiredDriveIds = driveRepository.findExpiredOpenDriveIds(now);
+        if (expiredDriveIds == null || expiredDriveIds.isEmpty()) {
+            return 0;
+        }
+        int closedCount = 0;
+        for (Long driveId : expiredDriveIds) {
+            if (driveRepository.lockById(driveId).isEmpty()) {
+                continue;
+            }
+            PlacementDrive drive = driveRepository.findDetailedById(driveId).orElse(null);
+            if (drive == null
+                    || drive.getStatus() != DriveStatus.OPEN
+                    || drive.getApplicationClosingDate() == null
+                    || !drive.getApplicationClosingDate().isBefore(now)) {
+                continue;
+            }
+            drive.setStatus(DriveStatus.CLOSED);
+            drive.setUpdatedAt(now);
+            PlacementDrive saved = driveRepository.saveAndFlush(drive);
+            eventPublisher.publishEvent(PlacementNotificationEvent.driveClosed(saved));
+            closedCount++;
+        }
+        return closedCount;
+    }
+
+    private void publishDriveStatusTransitionEvent(
+            DriveStatus previousStatus,
+            DriveStatus targetStatus,
+            PlacementDrive saved,
+            LocalDateTime now
+    ) {
+        if (previousStatus == targetStatus) {
+            return;
+        }
+        if (targetStatus == DriveStatus.OPEN) {
+            publishDriveOpenedEvent(saved, now);
+        } else if (previousStatus == DriveStatus.OPEN && targetStatus == DriveStatus.CLOSED) {
+            eventPublisher.publishEvent(PlacementNotificationEvent.driveClosed(saved));
+        }
+    }
+
+    private void publishDriveOpenedEvent(PlacementDrive drive, LocalDateTime now) {
+        List<User> eligibleStudentUsers = resolveEligibleStudentUsersForDrive(drive, now);
+        eventPublisher.publishEvent(PlacementNotificationEvent.driveOpened(drive, eligibleStudentUsers));
+    }
+
+    private List<User> resolveEligibleStudentUsersForDrive(PlacementDrive drive, LocalDateTime now) {
+        if (drive == null || drive.getStatus() != DriveStatus.OPEN) {
+            return List.of();
+        }
+        BigDecimal minCgpa = drive.getMinCgpa() != null ? drive.getMinCgpa() : BigDecimal.ZERO;
+        int maxBacklogs = drive.getMaxActiveBacklogs() != null ? drive.getMaxActiveBacklogs() : 0;
+        Set<Integer> years = drive.getEligibleGraduationYears();
+        boolean filterByYear = years != null && !years.isEmpty();
+        List<Student> candidates = studentRepository.findEligibleCandidatesForDrive(
+                minCgpa,
+                maxBacklogs,
+                filterByYear,
+                filterByYear ? years : List.of(-1)
+        );
+        if (candidates == null || candidates.isEmpty()) {
+            return List.of();
+        }
+        List<User> eligibleUsers = new ArrayList<>();
+        for (Student candidate : candidates) {
+            if (eligibilityCalculator.evaluate(candidate, drive, now).isEligible()) {
+                eligibleUsers.add(candidate.getUser());
+            }
+        }
+        return eligibleUsers;
     }
 
     private DepartmentBranch requireAuthoritativeStudentBranch(Student student) {
@@ -418,16 +690,6 @@ public class PlacementDriveService {
     }
 
     private void validateSort(Pageable pageable, Set<String> allowedProperties, String allowedList) {
-        if (pageable == null || pageable.getSort().isUnsorted()) {
-            return;
-        }
-        for (Sort.Order order : pageable.getSort()) {
-            String property = order.getProperty();
-            if (!allowedProperties.contains(property)) {
-                throw new BadRequestException(
-                        "Unsupported sort field '" + property + "'. Allowed fields: " + allowedList
-                );
-            }
-        }
+        SortValidationUtil.validateSort(pageable, allowedProperties, allowedList);
     }
 }

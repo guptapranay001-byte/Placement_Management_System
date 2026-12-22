@@ -22,7 +22,10 @@ import java.io.InputStream;
 import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class Pt011SwaggerAndSqlLoggingTest {
@@ -90,7 +93,10 @@ class Pt011SwaggerAndSqlLoggingTest {
 
             mockMvc.perform(get("/v3/api-docs")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-                    .andExpect(status().isNotFound());
+                    .andExpect(status().isNotFound())
+                    .andExpect(header().string("Content-Security-Policy", containsString("script-src 'self'")))
+                    .andExpect(header().string("Content-Security-Policy", containsString("style-src 'self'")))
+                    .andExpect(header().string("Content-Security-Policy", not(containsString("'unsafe-inline'"))));
             mockMvc.perform(get("/swagger-ui.html")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                     .andExpect(status().isNotFound());
@@ -124,7 +130,11 @@ class Pt011SwaggerAndSqlLoggingTest {
             mockMvc.perform(get("/v3/api-docs"))
                     .andExpect(status().isOk());
             mockMvc.perform(get("/swagger-ui/index.html"))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Content-Security-Policy",
+                            containsString("script-src 'self' 'unsafe-inline'")))
+                    .andExpect(header().string("Content-Security-Policy",
+                            containsString("style-src 'self' 'unsafe-inline'")));
         }
     }
 }

@@ -161,20 +161,17 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.CONFLICT, message, request, null);
     }
 
-    @ExceptionHandler({BadCredentialsException.class, AuthenticationException.class, TokenRefreshException.class})
+    @ExceptionHandler({BadCredentialsException.class, DisabledException.class, AuthenticationException.class, TokenRefreshException.class})
     public ResponseEntity<ApiErrorResponse> handleUnauthorized(Exception ex, HttpServletRequest request) {
-        String message = ex instanceof BadCredentialsException
+        String message = (ex instanceof BadCredentialsException || ex instanceof DisabledException)
                 ? "Invalid email or password"
                 : ex.getMessage();
         return buildResponse(HttpStatus.UNAUTHORIZED, message, request, null);
     }
 
-    @ExceptionHandler({DisabledException.class, AccessDeniedException.class, ForbiddenOperationException.class})
+    @ExceptionHandler({AccessDeniedException.class, ForbiddenOperationException.class})
     public ResponseEntity<ApiErrorResponse> handleForbidden(Exception ex, HttpServletRequest request) {
-        String message = ex instanceof DisabledException
-                ? "Account is disabled"
-                : ex.getMessage();
-        return buildResponse(HttpStatus.FORBIDDEN, message, request, null);
+        return buildResponse(HttpStatus.FORBIDDEN, ex.getMessage(), request, null);
     }
 
     @ExceptionHandler(TooManyRequestsException.class)

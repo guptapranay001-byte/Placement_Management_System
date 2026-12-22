@@ -1,5 +1,6 @@
 package com.placement.student.repository;
 
+import com.placement.common.util.SearchLikeSupport;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -50,14 +51,14 @@ public final class StudentSpecifications {
             if (placementStatus != null) {
                 predicates.add(cb.equal(root.get("placementStatus"), placementStatus));
             }
-            if (search != null && !search.isBlank()) {
-                String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+            String pattern = SearchLikeSupport.toContainsPattern(search);
+            if (pattern != null) {
                 Join<Object, Object> userJoin = root.join("user");
                 predicates.add(cb.or(
-                        cb.like(cb.lower(userJoin.get("fullName")), pattern),
-                        cb.like(cb.lower(userJoin.get("email")), pattern),
-                        cb.like(cb.lower(root.get("enrollmentNumber")), pattern),
-                        cb.like(cb.lower(root.get("collegeName")), pattern)
+                        SearchLikeSupport.likeIgnoreCase(cb, userJoin.get("fullName"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, userJoin.get("email"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("enrollmentNumber"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("collegeName"), pattern)
                 ));
             }
 

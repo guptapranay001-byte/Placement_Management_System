@@ -1,5 +1,6 @@
 package com.placement.auth.repository;
 
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import jakarta.persistence.LockModeType;
@@ -34,4 +35,15 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     long countByRoleAndEnabledTrueAndIdNot(UserRole role, Long id);
 
     List<User> findByRoleInAndEnabledTrue(Collection<UserRole> roles);
+
+    List<User> findByRoleAndBranchAndEnabledTrue(UserRole role, DepartmentBranch branch);
+
+    @Query("""
+            select u from User u
+            where u.enabled = true
+              and ((u.role = com.placement.auth.entity.UserRole.SUPER_ADMIN and u.branch is null)
+                   or (u.role = com.placement.auth.entity.UserRole.BRANCH_ADMIN
+                       and u.branch in :branches))
+            """)
+    List<User> findEnabledAdminsForBranches(@Param("branches") Collection<DepartmentBranch> branches);
 }

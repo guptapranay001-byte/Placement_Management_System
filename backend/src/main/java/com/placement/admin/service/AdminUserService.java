@@ -14,6 +14,7 @@ import com.placement.common.exception.ForbiddenOperationException;
 import com.placement.common.exception.ResourceNotFoundException;
 import com.placement.common.response.PagedResponse;
 import com.placement.common.util.EmailNormalizer;
+import com.placement.common.util.SortValidationUtil;
 import com.placement.security.BranchAccessService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -293,17 +294,10 @@ public class AdminUserService {
     }
 
     private void validateSort(Pageable pageable) {
-        if (pageable == null || pageable.getSort().isUnsorted()) {
-            return;
-        }
-        for (Sort.Order order : pageable.getSort()) {
-            String property = order.getProperty();
-            if (!ALLOWED_SORT_PROPERTIES.contains(property)) {
-                throw new BadRequestException(
-                        "Unsupported sort field '" + property
-                                + "'. Allowed fields: id, fullName, email, role, institution, branch, enabled, emailVerified, emailVerifiedAt, createdAt"
-                );
-            }
-        }
+        SortValidationUtil.validateSort(
+                pageable,
+                ALLOWED_SORT_PROPERTIES,
+                "id, fullName, email, role, institution, branch, enabled, emailVerified, emailVerifiedAt, createdAt"
+        );
     }
 }

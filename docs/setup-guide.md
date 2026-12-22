@@ -11,8 +11,8 @@
    ```sql
    CREATE DATABASE IF NOT EXISTS placement_management;
    ```
-2. Apply the reference schema [`database/schema.sql`](../database/schema.sql) for a fresh setup, or apply reviewed, versioned SQL migration scripts from [`database/migrations/`](../database/migrations) against existing databases (always take a `mysqldump` backup first).
-3. Runtime configuration defaults to `spring.jpa.hibernate.ddl-auto=validate` (`${JPA_DDL_AUTO:validate}`); never rely on Hibernate automatic schema updates (`update`) in shared or production databases.
+2. For a **fresh empty database**, apply [`database/schema.sql`](../database/schema.sql) (which already includes PT-002 restrictive foreign keys, `ApplicationStatus.CANCELLED`, plus PT-014 and PT-021 indexes). Do **not** execute historical Phase 1–3 reconciliation scripts on a fresh database. For **existing databases**, follow the classification table and backup/verification procedure in [`database/README.md`](../database/README.md) before applying any script from [`database/migrations/`](../database/migrations) — in particular, apply [`database/migrations/phase7d_pt016_application_cancelled_status.sql`](../database/migrations/phase7d_pt016_application_cancelled_status.sql) **before** starting the updated `PT-016` backend against an existing database. Optionally create the manual tracking table via [`database/schema_migration_history.sql`](../database/schema_migration_history.sql).
+3. Runtime configuration defaults to `spring.jpa.hibernate.ddl-auto=validate` (`${JPA_DDL_AUTO:validate}`); never rely on Hibernate automatic schema updates (`update`) in shared or production databases. The `test` profile retains `create-drop` strictly for isolated in-memory H2 tests.
 
 ## 3. Backend Configuration (`backend/.env`)
 Copy `.env.example` to `backend/.env` (gitignored):
@@ -25,13 +25,17 @@ Key variables (see `.env.example` for all supported keys):
 | Variable | Purpose | Default / Example |
 | :--- | :--- | :--- |
 | `DB_URL` | MySQL JDBC URL | `jdbc:mysql://localhost:3306/placement_management` |
-| `DB_USERNAME` | MySQL username | `root` |
+| `DB_USERNAME` | MySQL username (`root` for local dev only; required with no default in `prod` profile) | `root` (dev) / `placetrack_app` (`prod`) |
 | `DB_PASSWORD` | MySQL password | `<your-mysql-password>` |
 | `JWT_SECRET` | Base64 256-bit+ HMAC key | Generate via `openssl rand -base64 64` |
 | `CORS_ALLOWED_ORIGINS` | Allowed frontend origins | `http://localhost:3000,http://localhost:5173,http://localhost:5174` |
 | `AUTH_FOUNDATION_EMAIL_ENABLED` | Allow `@jecrc.ac.in` registration | `true` |
 | `AUTH_UNIVERSITY_EMAIL_ENABLED` | Allow `@jecrcu.edu.in` registration | `false` |
-| `AUTH_OTP_VERIFICATION_REQUIRED` | Require email OTP on student signup | `false` |
+| `AUTH_OTP_VERIFICATION_REQUIRED` | Require email OTP on student signup (`true` required in production / `prod` profile) | `false` (dev) / `true` (`prod`) |
+| `AUTH_OTP_SECRET` | Optional dedicated HMAC secret for OTP hashing (falls back to `JWT_SECRET` when unset/blank) | Unset (falls back to `JWT_SECRET`) |
+| `MAIL_HOST` / `MAIL_PORT` | SMTP server host and port (required when OTP verification is enabled) | e.g. `smtp.gmail.com` / `587` |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | SMTP credentials and default sender address (`AUTH_OTP_EMAIL_FROM` optional override) | Required for SMTP delivery |
+| `MAIL_SMTP_STARTTLS` / `MAIL_SMTP_STARTTLS_REQUIRED` | Enable and enforce SMTP STARTTLS (`prod` enforces `required=true` to prevent plaintext fallback) | `true` / `false` (dev), `true` (`prod`) |
 | `DRIVE_CLOSURE_SCHEDULER_ENABLED` | Auto-close expired `OPEN` drives | `true` |
 | `DRIVE_CLOSURE_CHECK_INTERVAL_MS` | Drive closure scheduler delay (ms) | `60000` |
 | `APPLICATION_REQUIRE_ACTIVE_RESUME` | Require active resume to apply | `false` |
@@ -45,6 +49,16 @@ Public admin registration does not exist. For initial setup only, set in `backen
 - `ADMIN_BOOTSTRAP_PASSWORD=<strong-password>`
 
 Start the backend once to seed the initial `SUPER_ADMIN`, then reset `ADMIN_BOOTSTRAP_ENABLED=false`.
+
+### Production Hardening (`--spring.profiles.active=prod`)
+- **Least-Privilege Database Account**: The `prod` profile sets `spring.datasource.username=${DB_USERNAME}` with no default, so startup fails fast if `DB_USERNAME` is omitted. Create a dedicated MySQL application account (e.g., `placetrack_app`) instead of `root` with only DML permissions required under `ddl-auto=validate`:
+  ```sql
+  CREATE USER 'placetrack_app'@'%' IDENTIFIED BY '<strong-password>';
+  GRANT SELECT, INSERT, UPDATE, DELETE ON placement_management.* TO 'placetrack_app'@'%';
+  FLUSH PRIVILEGES;
+  ```
+- **Enforced SMTP STARTTLS**: The `prod` profile sets `mail.smtp.starttls.enable=true` and `mail.smtp.starttls.required=true` so JavaMail refuses to fall back to unencrypted SMTP connections. Use an SMTP server supporting STARTTLS (typically port `587`).
+- **Strict API CSP**: When Swagger UI is disabled (default and `prod`), `Content-Security-Policy` omits `'unsafe-inline'` from `script-src` and `style-src`.
 
 ## 4. Frontend Configuration (`frontend/.env`)
 ```bash

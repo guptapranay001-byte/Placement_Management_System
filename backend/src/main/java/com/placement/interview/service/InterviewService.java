@@ -24,6 +24,8 @@ import com.placement.notification.event.PlacementNotificationEvent;
 import com.placement.placement.entity.DriveStatus;
 import com.placement.placement.entity.PlacementDrive;
 import com.placement.placement.repository.PlacementDriveRepository;
+import com.placement.security.AdminScope;
+import com.placement.security.BranchAccessService;
 import com.placement.student.entity.PlacementStatus;
 import com.placement.student.entity.Student;
 import com.placement.student.entity.VerificationStatus;
@@ -37,6 +39,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -90,17 +93,22 @@ public class InterviewService {
     private final InterviewProperties interviewProperties;
     private final InterviewMapper interviewMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final BranchAccessService branchAccessService;
+    private final Clock clock;
 
     // --- Admin Operations ---
 
     @Transactional
-    public InterviewResponse scheduleInterviewByAdmin(ScheduleInterviewRequest request) {
+    public InterviewResponse scheduleInterviewByAdmin(Long actingUserId, ScheduleInterviewRequest request) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Application application = lockStudentAndLoadApplication(request.getApplicationId());
+        branchAccessService.assertCanAccessStudentBranch(scope, application.getStudent().getBranch());
         return createInterviewCore(application, request);
     }
 
     @Transactional(readOnly = true)
     public PagedResponse<InterviewSummaryResponse> listInterviewsForAdmin(
+            Long actingUserId,
             Long applicationId,
             Long studentId,
             Long driveId,
@@ -111,33 +119,64 @@ public class InterviewService {
             LocalDateTime scheduledFrom,
             LocalDateTime scheduledTo,
             String search,
+            String branch,
             Pageable pageable
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
+        String effectiveBranch = branchAccessService.resolveBranchFilter(scope, branch);
         validateSort(pageable);
         validateDateRange(scheduledFrom, scheduledTo);
+        if (scope.isBranchAdmin()) {
+            if (studentId != null) {
+                studentRepository.findById(studentId).ifPresent(student ->
+                        branchAccessService.assertCanAccessStudentBranch(scope, student.getBranch()));
+            }
+            if (applicationId != null) {
+                applicationRepository.findDetailedById(applicationId).ifPresent(app ->
+                        branchAccessService.assertCanAccessStudentBranch(scope, app.getStudent().getBranch()));
+            }
+            if (driveId != null) {
+                driveRepository.findDetailedById(driveId).ifPresent(drive ->
+                        branchAccessService.assertCanAccessDriveBranches(scope, drive.getEligibleBranches()));
+            }
+        }
         Specification<Interview> spec = InterviewSpecifications.filterForAdmin(
                 applicationId, studentId, driveId, companyId, status, interviewType, interviewMode,
-                scheduledFrom, scheduledTo, search
+                scheduledFrom, scheduledTo, search, effectiveBranch
         );
         Page<InterviewSummaryResponse> page = interviewRepository.findSummaryPage(spec, pageable, true);
         return PagedResponse.from(page);
     }
 
     @Transactional(readOnly = true)
-    public InterviewResponse getInterviewForAdmin(Long interviewId) {
+    public InterviewResponse getInterviewForAdmin(Long actingUserId, Long interviewId) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Interview interview = findDetailedInterviewById(interviewId);
+        branchAccessService.assertCanAccessStudentBranch(scope, interview.getApplication().getStudent().getBranch());
         return interviewMapper.toResponse(interview, true);
     }
 
     @Transactional
-    public InterviewResponse updateInterviewByAdmin(Long interviewId, UpdateInterviewRequest request) {
+    public InterviewResponse updateInterviewByAdmin(
+            Long actingUserId,
+            Long interviewId,
+            UpdateInterviewRequest request
+    ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Interview interview = lockStudentThenInterview(interviewId);
+        branchAccessService.assertCanAccessStudentBranch(scope, interview.getApplication().getStudent().getBranch());
         return updateInterviewCore(interview, request);
     }
 
     @Transactional
-    public InterviewResponse updateInterviewStatusByAdmin(Long interviewId, UpdateInterviewStatusRequest request) {
+    public InterviewResponse updateInterviewStatusByAdmin(
+            Long actingUserId,
+            Long interviewId,
+            UpdateInterviewStatusRequest request
+    ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actingUserId);
         Interview interview = lockStudentThenInterview(interviewId);
+        branchAccessService.assertCanAccessStudentBranch(scope, interview.getApplication().getStudent().getBranch());
         return updateStatusCore(interview, request);
     }
 
@@ -147,12 +186,15 @@ public class InterviewService {
             Long interviewId,
             InterviewFeedbackRequest request
     ) {
+        AdminScope scope = branchAccessService.requireAdminScope(actorUserId);
         Interview interview = lockStudentThenInterview(interviewId);
+        branchAccessService.assertCanAccessStudentBranch(scope, interview.getApplication().getStudent().getBranch());
         return submitFeedbackCore(interview, request, actorUserId);
     }
 
     @Transactional
-    public void deleteInterviewByAdmin(Long interviewId) {
+    public void deleteInterviewByAdmin(Long actingUserId, Long interviewId) {
+        branchAccessService.requireSuperAdmin(actingUserId);
         Interview interview = lockStudentThenInterview(interviewId);
         interviewRepository.delete(interview);
     }
@@ -276,7 +318,7 @@ public class InterviewService {
 
     private InterviewResponse createInterviewCore(Application application, ScheduleInterviewRequest request) {
         validateApplicationEligibleForInterview(application);
-        ValidatedSchedule validated = validateAndNormalizeSchedule(request, LocalDateTime.now());
+        ValidatedSchedule validated = validateAndNormalizeSchedule(request, LocalDateTime.now(clock));
 
         validateNoDuplicateRound(application.getId(), request.getRoundNumber(), null);
         validateNoScheduleConflict(
@@ -311,7 +353,7 @@ public class InterviewService {
 
         Application application = interview.getApplication();
         validateApplicationEligibleForInterview(application);
-        ValidatedSchedule validated = validateAndNormalizeSchedule(request, LocalDateTime.now());
+        ValidatedSchedule validated = validateAndNormalizeSchedule(request, LocalDateTime.now(clock));
 
         validateNoDuplicateRound(application.getId(), request.getRoundNumber(), interview.getId());
         validateNoScheduleConflict(
@@ -372,6 +414,7 @@ public class InterviewService {
             case RESCHEDULED -> eventPublisher.publishEvent(PlacementNotificationEvent.interviewRescheduled(saved));
             case CANCELLED -> eventPublisher.publishEvent(PlacementNotificationEvent.interviewCancelled(saved));
             case COMPLETED -> eventPublisher.publishEvent(PlacementNotificationEvent.interviewCompleted(saved));
+            case NO_SHOW -> eventPublisher.publishEvent(PlacementNotificationEvent.interviewNoShow(saved));
             default -> {
             }
         }
@@ -391,6 +434,7 @@ public class InterviewService {
 
         interviewMapper.applyFeedback(interview, request, actorUserId);
         Interview saved = interviewRepository.saveAndFlush(interview);
+        eventPublisher.publishEvent(PlacementNotificationEvent.interviewOutcomeUpdated(saved));
         return interviewMapper.toResponse(saved, true);
     }
 

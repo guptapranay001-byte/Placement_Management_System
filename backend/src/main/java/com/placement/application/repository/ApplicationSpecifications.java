@@ -2,6 +2,7 @@ package com.placement.application.repository;
 
 import com.placement.application.entity.Application;
 import com.placement.application.entity.ApplicationStatus;
+import com.placement.common.util.SearchLikeSupport;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
@@ -118,14 +119,14 @@ public final class ApplicationSpecifications {
         if (appliedTo != null) {
             predicates.add(cb.lessThanOrEqualTo(root.get("appliedAt"), appliedTo));
         }
-        if (search != null && !search.isBlank()) {
-            String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+        String pattern = SearchLikeSupport.toContainsPattern(search);
+        if (pattern != null) {
             Join<Object, Object> studentJoin = root.join("student");
             Join<Object, Object> userJoin = studentJoin.join("user");
             predicates.add(cb.or(
-                    cb.like(cb.lower(userJoin.get("fullName")), pattern),
-                    cb.like(cb.lower(userJoin.get("email")), pattern),
-                    cb.like(cb.lower(studentJoin.get("enrollmentNumber")), pattern)
+                    SearchLikeSupport.likeIgnoreCase(cb, userJoin.get("fullName"), pattern),
+                    SearchLikeSupport.likeIgnoreCase(cb, userJoin.get("email"), pattern),
+                    SearchLikeSupport.likeIgnoreCase(cb, studentJoin.get("enrollmentNumber"), pattern)
             ));
         }
     }

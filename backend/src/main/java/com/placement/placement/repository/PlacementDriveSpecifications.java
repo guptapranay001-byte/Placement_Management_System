@@ -1,5 +1,6 @@
 package com.placement.placement.repository;
 
+import com.placement.common.util.SearchLikeSupport;
 import com.placement.company.entity.CompanyVerificationStatus;
 import com.placement.placement.entity.DriveStatus;
 import com.placement.placement.entity.EmploymentType;
@@ -109,13 +110,13 @@ public final class PlacementDriveSpecifications {
                     .where(cb.equal(yearJoin, graduationYear));
             predicates.add(cb.exists(yearSubquery));
         }
-        if (search != null && !search.isBlank()) {
-            String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+        String pattern = SearchLikeSupport.toContainsPattern(search);
+        if (pattern != null) {
             predicates.add(cb.or(
-                    cb.like(cb.lower(root.get("jobTitle")), pattern),
-                    cb.like(cb.lower(root.get("jobLocation")), pattern),
-                    cb.like(cb.lower(root.get("jobDescription")), pattern),
-                    cb.like(cb.lower(root.get("company").get("companyName")), pattern)
+                    SearchLikeSupport.likeIgnoreCase(cb, root.get("jobTitle"), pattern),
+                    SearchLikeSupport.likeIgnoreCase(cb, root.get("jobLocation"), pattern),
+                    SearchLikeSupport.likeIgnoreCase(cb, root.get("jobDescription"), pattern),
+                    SearchLikeSupport.likeIgnoreCase(cb, root.get("company").get("companyName"), pattern)
             ));
         }
     }

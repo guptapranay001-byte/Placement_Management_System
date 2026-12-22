@@ -48,8 +48,8 @@ public interface CompanyRepository extends JpaRepository<Company, Long>, JpaSpec
                       and u.enabled = true
                       and not exists (select 1 from Company c where c.user.id = u.id)
                       and (:searchPattern is null
-                           or lower(u.fullName) like :searchPattern
-                           or lower(u.email) like :searchPattern)
+                           or lower(u.fullName) like :searchPattern escape '\\'
+                           or lower(u.email) like :searchPattern escape '\\')
                     """,
             countQuery = """
                     select count(u) from User u
@@ -57,8 +57,8 @@ public interface CompanyRepository extends JpaRepository<Company, Long>, JpaSpec
                       and u.enabled = true
                       and not exists (select 1 from Company c where c.user.id = u.id)
                       and (:searchPattern is null
-                           or lower(u.fullName) like :searchPattern
-                           or lower(u.email) like :searchPattern)
+                           or lower(u.fullName) like :searchPattern escape '\\'
+                           or lower(u.email) like :searchPattern escape '\\')
                     """
     )
     Page<User> findUnprofiledCompanyUsers(

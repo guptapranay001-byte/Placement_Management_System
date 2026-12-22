@@ -1,6 +1,7 @@
 package com.placement.notification.repository;
 
 import com.placement.auth.entity.UserRole;
+import com.placement.common.util.SearchLikeSupport;
 import com.placement.notification.entity.Notification;
 import com.placement.notification.entity.NotificationType;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -36,11 +37,11 @@ public final class NotificationSpecifications {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("recipientUser").get("id"), recipientUserId));
             addCommonPredicates(root, cb, predicates, notificationType, isRead, dateFrom, dateTo);
-            if (StringUtils.hasText(search)) {
-                String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+            String pattern = SearchLikeSupport.toContainsPattern(search);
+            if (pattern != null) {
                 predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("title")), pattern),
-                        cb.like(cb.lower(root.get("message")), pattern)
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("title"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("message"), pattern)
                 ));
             }
             return cb.and(predicates.toArray(Predicate[]::new));
@@ -66,13 +67,13 @@ public final class NotificationSpecifications {
                 predicates.add(cb.equal(recipientJoin.get("role"), recipientRole));
             }
             addCommonPredicates(root, cb, predicates, notificationType, isRead, dateFrom, dateTo);
-            if (StringUtils.hasText(search)) {
-                String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+            String pattern = SearchLikeSupport.toContainsPattern(search);
+            if (pattern != null) {
                 predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("title")), pattern),
-                        cb.like(cb.lower(root.get("message")), pattern),
-                        cb.like(cb.lower(recipientJoin.get("fullName")), pattern),
-                        cb.like(cb.lower(recipientJoin.get("email")), pattern)
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("title"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("message"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, recipientJoin.get("fullName"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, recipientJoin.get("email"), pattern)
                 ));
             }
             return cb.and(predicates.toArray(Predicate[]::new));

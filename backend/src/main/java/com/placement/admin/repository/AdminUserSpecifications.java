@@ -3,13 +3,12 @@ package com.placement.admin.repository;
 import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
+import com.placement.common.util.SearchLikeSupport;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Reusable JPA Specifications for listing and filtering SUPER_ADMIN and BRANCH_ADMIN accounts.
@@ -38,11 +37,11 @@ public final class AdminUserSpecifications {
             if (enabled != null) {
                 predicates.add(cb.equal(root.get("enabled"), enabled));
             }
-            if (StringUtils.hasText(search)) {
-                String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+            String pattern = SearchLikeSupport.toContainsPattern(search);
+            if (pattern != null) {
                 predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("fullName")), pattern),
-                        cb.like(cb.lower(root.get("email")), pattern)
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("fullName"), pattern),
+                        SearchLikeSupport.likeIgnoreCase(cb, root.get("email"), pattern)
                 ));
             }
 

@@ -1,5 +1,6 @@
 package com.placement.auth.service;
 
+import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.User;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.repository.UserRepository;
@@ -64,6 +65,22 @@ public class UserAccountLookupService {
             return List.of();
         }
         return userRepository.findByRoleInAndEnabledTrue(roles);
+    }
+
+    @Transactional(readOnly = true)
+    public List<User> findEnabledUsersByRoleAndBranch(UserRole role, DepartmentBranch branch) {
+        if (role == null || branch == null) {
+            return List.of();
+        }
+        return userRepository.findByRoleAndBranchAndEnabledTrue(role, branch);
+    }
+
+    @Transactional(readOnly = true)
+    public List<User> findEnabledAdminsForBranches(Collection<DepartmentBranch> branches) {
+        if (branches == null || branches.isEmpty()) {
+            return userRepository.findByRoleInAndEnabledTrue(List.of(UserRole.SUPER_ADMIN));
+        }
+        return userRepository.findEnabledAdminsForBranches(branches);
     }
 
     @Transactional(readOnly = true)
