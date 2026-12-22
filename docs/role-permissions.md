@@ -16,8 +16,9 @@ PlaceTrack enforces role-based access control at three layers: React route/UI gu
 | **Manage Companies** | Full CRUD + Verify + Activate/Deactivate | Denied (`403`) | Denied (`403`) | Own profile & recruiter info |
 | **Placement Drives (Admin)** | Create, Edit, Status, Delete, View (All branches) | Read-only View (Assigned branch only) | Denied (`403`) | Denied (`403`) |
 | **Open Placement Drives (Student)** | Denied (`403`) | Denied (`403`) | View & check eligibility (Own authoritative branch) | Denied (`403`) |
-| **Applications** | View all & update status | Denied (`403`) | Apply, view own, withdraw active | View & update status on own drives |
-| **Interviews & Offers** | Oversight & management | Denied (`403`) | View own interviews; accept/reject offers | Schedule interviews, feedback, create/release offers |
-| **Attendance** | Mark & manage drive attendance | Denied (`403`) | View own attendance | Denied (`403`) |
-| **Analytics & Reports** | Full analytics (`/admin/reports`) | Denied (`403`) | Denied (`403`) | Denied (`403`) |
-| **Notifications** | Own inbox + send announcements | Own inbox | Own inbox | Own inbox |
+| **Applications** | View all & update status | Assigned branch only; view & update status | Apply, view own, withdraw active | View & update status on own drives |
+| **Interviews** | Full oversight, feedback & delete | Assigned branch only; view, schedule, reschedule, status & feedback (no delete) | View own interviews | Schedule interviews, status & feedback on own drives |
+| **Offers** | Full CRUD, release, withdraw, letter & delete | Read-only (assigned branch only; no create/edit/release/withdraw/delete) | View own released offers; accept/reject; download letter | Create, edit, release, withdraw, delete draft & letter on own drives |
+| **Attendance** | View, mark, update & delete | Assigned branch only; view, mark & update (no delete) | View own attendance | Denied (`403`) |
+| **Analytics & Reports** | Global analytics (`/admin/reports`) | Assigned branch only (`/admin/reports`) | Denied (`403`) | Denied (`403`) |
+| **Notifications & Announcements** | Own inbox + global announcements + system log | Own inbox + assigned-branch announcements (create/edit/delete; no system log) | Own inbox | Own inbox |

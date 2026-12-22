@@ -21,6 +21,9 @@ export const offerService = {
       .patch(`/offers/company/${offerId}/withdraw`, payload || {})
       .then((res) => res.data.data),
 
+  deleteCompanyDraftOffer: (offerId) =>
+    api.delete(`/offers/company/${offerId}`).then((res) => res.data),
+
   uploadCompanyOfferLetter: (offerId, file, config = {}) => {
     const formData = new FormData();
     formData.append('file', file);

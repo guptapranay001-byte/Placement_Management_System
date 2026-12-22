@@ -37,7 +37,6 @@ const MyResume = lazy(() => import('../pages/student/MyResume'));
 const MyInterviews = lazy(() => import('../pages/student/MyInterviews'));
 const MyOffers = lazy(() => import('../pages/student/MyOffers'));
 const MyAttendance = lazy(() => import('../pages/student/MyAttendance'));
-const Preparation = lazy(() => import('../pages/student/Preparation'));
 
 const CompanyDashboard = lazy(() => import('../pages/company/Dashboard'));
 const CompanyProfile = lazy(() => import('../pages/company/CompanyProfile'));
@@ -82,17 +81,17 @@ export function AppRoutes() {
             <Route path="dashboard" element={<AdminDashboard />} />
             <Route path="students" element={<ManageStudents />} />
             <Route path="drives" element={<ManageDrives />} />
+            <Route path="applications" element={<AdminApplications />} />
+            <Route path="interviews" element={<AdminInterviews />} />
+            <Route path="offers" element={<AdminOffers />} />
+            <Route path="attendance" element={<AdminAttendance />} />
+            <Route path="announcements" element={<AdminAnnouncements />} />
             <Route path="notifications" element={<NotificationCenter />} />
+            <Route path="reports" element={<Reports />} />
 
             <Route element={<ProtectedRoute allowedRoles={[SUPER_ADMIN_ROLE]} loginPath="/admin/login" />}>
               <Route path="branch-admins" element={<ManageBranchAdmins />} />
               <Route path="companies" element={<ManageCompanies />} />
-              <Route path="applications" element={<AdminApplications />} />
-              <Route path="interviews" element={<AdminInterviews />} />
-              <Route path="offers" element={<AdminOffers />} />
-              <Route path="attendance" element={<AdminAttendance />} />
-              <Route path="announcements" element={<AdminAnnouncements />} />
-              <Route path="reports" element={<Reports />} />
             </Route>
           </Route>
         </Route>
@@ -109,7 +108,7 @@ export function AppRoutes() {
             <Route path="interviews" element={<MyInterviews />} />
             <Route path="offers" element={<MyOffers />} />
             <Route path="attendance" element={<MyAttendance />} />
-            <Route path="preparation" element={<Preparation />} />
+            <Route path="preparation" element={<Navigate to="/student/dashboard" replace />} />
             <Route path="notifications" element={<NotificationCenter />} />
           </Route>
         </Route>

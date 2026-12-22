@@ -139,6 +139,20 @@ export function AuthProvider({ children }) {
       if (refreshToken) {
         await authService.logout(refreshToken);
       }
+    } catch {
+      // Always clear local session state even if server logout fails.
+    } finally {
+      clearSessionState();
+    }
+  }, [clearSessionState]);
+
+  const logoutAll = useCallback(async () => {
+    try {
+      if (tokenStorage.getAccessToken() || tokenStorage.getRefreshToken()) {
+        await authService.logoutAll();
+      }
+    } catch {
+      // Always clear local session state even if logout-all fails.
     } finally {
       clearSessionState();
     }
@@ -157,9 +171,10 @@ export function AuthProvider({ children }) {
       login,
       register,
       logout,
+      logoutAll,
       clearSession: clearSessionState,
     }),
-    [user, loading, login, register, logout, clearSessionState]
+    [user, loading, login, register, logout, logoutAll, clearSessionState]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

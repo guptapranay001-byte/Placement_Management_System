@@ -37,6 +37,7 @@ export function OfferDetailsModal({
   busyAction = '',
   letterUploadProgress = 0,
   letterError = '',
+  readOnly = false,
   onClose,
   onRetry,
   onEditDraft,
@@ -332,7 +333,7 @@ export function OfferDetailsModal({
                   )}
                 </p>
 
-                {canModifyOfferLetter(offer.status) && (
+                {!readOnly && canModifyOfferLetter(offer.status) && (
                   <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
                     <input
                       ref={fileInputRef}
@@ -399,40 +400,40 @@ export function OfferDetailsModal({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-6 py-4">
           <div className="flex flex-wrap items-center gap-2">
-            {offer && isOfferEditable(offer.status) && (
+            {!readOnly && offer && isOfferEditable(offer.status) && onEditDraft && (
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
-                onClick={() => onEditDraft?.(offer)}
+                onClick={() => onEditDraft(offer)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 Edit Draft
               </button>
             )}
-            {offer && canReleaseOffer(offer.status) && (
+            {!readOnly && offer && canReleaseOffer(offer.status) && onRequestRelease && (
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
-                onClick={() => onRequestRelease?.(offer)}
+                onClick={() => onRequestRelease(offer)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 Release Offer
               </button>
             )}
-            {offer && canWithdrawOffer(offer.status) && (
+            {!readOnly && offer && canWithdrawOffer(offer.status) && onRequestWithdraw && (
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
-                onClick={() => onRequestWithdraw?.(offer)}
+                onClick={() => onRequestWithdraw(offer)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Withdraw Offer
               </button>
             )}
-            {offer && isOfferEditable(offer.status) && onDeleteDraft && (
+            {!readOnly && offer && isOfferEditable(offer.status) && onDeleteDraft && (
               <button
                 type="button"
                 disabled={Boolean(busyAction)}

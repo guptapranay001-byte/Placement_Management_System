@@ -31,6 +31,10 @@ export const authService = {
     const { data } = await api.post('/auth/logout', { refreshToken });
     return data;
   },
+  logoutAll: async () => {
+    const { data } = await api.post('/auth/logout-all');
+    return data;
+  },
   getCurrentUser: async () => {
     const { data } = await api.get('/auth/me');
     return data.data;

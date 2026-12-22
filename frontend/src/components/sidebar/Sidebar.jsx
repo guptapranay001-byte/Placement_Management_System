@@ -18,7 +18,6 @@ const NAV_BY_ROLE = {
     { label: 'Interviews', to: '/student/interviews' },
     { label: 'Offers', to: '/student/offers' },
     { label: 'Attendance', to: '/student/attendance' },
-    { label: 'Preparation', to: '/student/preparation' },
     { label: 'Notifications', to: '/student/notifications' },
   ],
   COMPANY: [

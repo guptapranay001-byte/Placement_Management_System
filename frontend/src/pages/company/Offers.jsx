@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Eye,
   Edit3,
+  Trash2,
   Send,
   FileText,
   Download,
@@ -103,6 +104,7 @@ export default function Offers() {
   const [releaseTarget, setReleaseTarget] = useState(null);
   const [withdrawTarget, setWithdrawTarget] = useState(null);
   const [withdrawRemarks, setWithdrawRemarks] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [actionSuccess, setActionSuccess] = useState('');
   const [actionError, setActionError] = useState('');
@@ -320,6 +322,33 @@ export default function Offers() {
       const parsed = parseApiError(err, 'Unable to withdraw offer');
       setActionError(parsed.message);
       setWithdrawTarget(null);
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleConfirmDeleteDraft = async () => {
+    if (!deleteTarget) return;
+    setBusyAction('delete');
+    setActionError('');
+    setActionSuccess('');
+
+    try {
+      await offerService.deleteCompanyDraftOffer(deleteTarget.id);
+      setActionSuccess(
+        `Draft offer #${deleteTarget.id} for ${deleteTarget.studentName} deleted.`
+      );
+      if (detailOpen && selectedOfferId === deleteTarget.id) {
+        setDetailOpen(false);
+        setSelectedOfferId(null);
+        setDetailData(null);
+      }
+      setDeleteTarget(null);
+      await loadOffers();
+    } catch (err) {
+      const parsed = parseApiError(err, 'Unable to delete draft offer');
+      setActionError(parsed.message);
+      setDeleteTarget(null);
     } finally {
       setBusyAction('');
     }
@@ -754,6 +783,18 @@ export default function Offers() {
                         Withdraw
                       </button>
                     )}
+
+                    {isOfferEditable(item.status) && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(item)}
+                        title="Delete Draft Offer"
+                        aria-label="Delete Draft Offer"
+                        className="rounded-lg border border-red-200 bg-white p-2 text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>
@@ -828,6 +869,7 @@ export default function Offers() {
         }}
         onUploadOfferLetter={handleUploadOfferLetter}
         onDownloadOfferLetter={handleDownloadOfferLetter}
+        onDeleteDraft={(item) => setDeleteTarget(item)}
       />
 
       <ConfirmDialog
@@ -880,6 +922,23 @@ export default function Offers() {
           />
         </div>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Draft Offer"
+        description={
+          deleteTarget
+            ? `Permanently delete draft offer #${deleteTarget.id} (${deleteTarget.jobTitle}) for ${deleteTarget.studentName} and remove any uploaded offer letter?`
+            : ''
+        }
+        confirmLabel="Yes, Delete Draft"
+        variant="danger"
+        confirmLoading={busyAction === 'delete'}
+        onConfirm={handleConfirmDeleteDraft}
+        onCancel={() => {
+          if (busyAction !== 'delete') setDeleteTarget(null);
+        }}
+      />
     </div>
   );
 }

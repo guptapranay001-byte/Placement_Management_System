@@ -2,8 +2,10 @@
 
 ## Base URL & Interactive Swagger UI
 - Base API prefix: `http://localhost:8080/api/v1`
-- OpenAPI JSON: `http://localhost:8080/v3/api-docs`
-- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- OpenAPI JSON: `http://localhost:8080/v3/api-docs` (enabled in `dev` profile / disabled by default)
+- Swagger UI: `http://localhost:8080/swagger-ui.html` (enabled in `dev` profile via `--spring.profiles.active=dev` or `SPRINGDOC_API_DOCS_ENABLED=true` and `SPRINGDOC_SWAGGER_UI_ENABLED=true`)
+- Security scheme: `bearerAuth` (`HTTP Bearer` JWT). Public readiness (`GET /api/v1/health`) and public auth routes (`/register`, `/verify-email`, `/resend-otp`, `/login`, `/refresh`, `/logout`) declare empty operation security (`"security": []`); all protected routes require `bearerAuth`.
+- Paginated endpoints expand `page`, `size`, and `sort` query parameters (`@ParameterObject`), and PDF download endpoints declare `application/pdf` (`format: binary`) responses.
 
 ## Standard Response Envelopes
 Success responses use `ApiResponse<T>`:
@@ -813,10 +815,10 @@ Response (`200 OK`):
 | `GET` | `/api/v1/applications/me` | `STUDENT` | Paginated list of own applications (optional `status`, `driveId` filters) |
 | `GET` | `/api/v1/applications/{applicationId}` | `STUDENT` | View own application details (`403` on another student's application) |
 | `PATCH` | `/api/v1/applications/{applicationId}/withdraw` | `STUDENT` | Withdraw an active application (`APPLIED`, `UNDER_REVIEW`, `SHORTLISTED` -> `WITHDRAWN`) |
-| `GET` | `/api/v1/applications/admin` | `SUPER_ADMIN` | List all applications with filters (`driveId`, `studentId`, `companyId`, `status`, `branch`, `graduationYear`, `appliedFrom`, `appliedTo`, `search`) and pagination |
-| `GET` | `/api/v1/applications/admin/{applicationId}` | `SUPER_ADMIN` | View full application details including internal reviewer remarks |
-| `PATCH` | `/api/v1/applications/admin/{applicationId}/status` | `SUPER_ADMIN` | Transition application review status with optional `remarks` and required `rejectionReason` for `REJECTED` |
-| `GET` | `/api/v1/applications/admin/drives/{driveId}` | `SUPER_ADMIN` | List paginated applicants for a specific placement drive |
+| `GET` | `/api/v1/applications/admin` | `SUPER_ADMIN`, `BRANCH_ADMIN` | List applications with filters (`driveId`, `studentId`, `companyId`, `status`, `branch`, `graduationYear`, `appliedFrom`, `appliedTo`, `search`) and pagination (branch-scoped for `BRANCH_ADMIN`; cross-branch returns `403`) |
+| `GET` | `/api/v1/applications/admin/{applicationId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | View full application details including internal reviewer remarks (same-branch only for `BRANCH_ADMIN`) |
+| `PATCH` | `/api/v1/applications/admin/{applicationId}/status` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Transition application review status with optional `remarks` and required `rejectionReason` for `REJECTED` (same-branch only for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/applications/admin/drives/{driveId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | List paginated applicants for a specific placement drive (branch-scoped for `BRANCH_ADMIN`) |
 | `GET` | `/api/v1/applications/company` | `COMPANY` | List paginated applications for the authenticated company's drives (verified ownership) |
 | `GET` | `/api/v1/applications/company/drives/{driveId}` | `COMPANY` | List paginated applicants for an owned placement drive (`403` on other companies' drives) |
 | `PATCH` | `/api/v1/applications/company/{applicationId}/status` | `COMPANY` | Update review status of an applicant on an owned drive (`403` on other companies' applications) |
@@ -826,7 +828,7 @@ Response (`200 OK`):
 - `APPLIED` -> `UNDER_REVIEW` (reviewer) or `WITHDRAWN` (student)
 - `UNDER_REVIEW` -> `SHORTLISTED` / `REJECTED` (reviewer) or `WITHDRAWN` (student)
 - `SHORTLISTED` -> `SELECTED` / `REJECTED` (reviewer) or `WITHDRAWN` (student)
-- Terminal states: `REJECTED`, `SELECTED`, `WITHDRAWN` (cannot be reopened or withdrawn)
+- Terminal states: `REJECTED`, `SELECTED`, `WITHDRAWN`, `CANCELLED` (cannot be reopened, withdrawn, scheduled for interviews, or marked for attendance; `CANCELLED` is set automatically only when a placement drive is cancelled and skips `SELECTED` applications that already have an `ACCEPTED` offer)
 
 ### Example Payloads
 
@@ -903,13 +905,13 @@ Rejection example:
 
 | Method | Endpoint | Required Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/interviews` | `SUPER_ADMIN` | Schedule an interview round (`201 Created`) |
-| `GET` | `/api/v1/interviews` | `SUPER_ADMIN` | List all interviews with filters (`applicationId`, `studentId`, `driveId`, `companyId`, `status`, `interviewType`, `interviewMode`, `scheduledFrom`, `scheduledTo`, `search`) and pagination |
-| `GET` | `/api/v1/interviews/{interviewId}` | `SUPER_ADMIN` | View full interview details including confidential feedback and remarks |
-| `PUT` | `/api/v1/interviews/{interviewId}` | `SUPER_ADMIN` | Update or reschedule an interview round |
-| `PATCH` | `/api/v1/interviews/{interviewId}/status` | `SUPER_ADMIN` | Update interview status (`SCHEDULED`/`RESCHEDULED` -> `COMPLETED`/`CANCELLED`/`NO_SHOW`/`RESCHEDULED`) |
-| `PATCH` | `/api/v1/interviews/{interviewId}/feedback` | `SUPER_ADMIN` | Submit or update structured evaluation feedback and score |
-| `DELETE` | `/api/v1/interviews/{interviewId}` | `SUPER_ADMIN` | Delete an interview record |
+| `POST` | `/api/v1/interviews` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Schedule an interview round (`201 Created`; same-branch only for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/interviews` | `SUPER_ADMIN`, `BRANCH_ADMIN` | List interviews with filters (`applicationId`, `studentId`, `driveId`, `companyId`, `status`, `interviewType`, `interviewMode`, `scheduledFrom`, `scheduledTo`, `search`, `branch`) and pagination (branch-scoped for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/interviews/{interviewId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | View full interview details including confidential feedback and remarks (same-branch only for `BRANCH_ADMIN`) |
+| `PUT` | `/api/v1/interviews/{interviewId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Update or reschedule an interview round (same-branch only for `BRANCH_ADMIN`) |
+| `PATCH` | `/api/v1/interviews/{interviewId}/status` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Update interview status (`SCHEDULED`/`RESCHEDULED` -> `COMPLETED`/`CANCELLED`/`NO_SHOW`/`RESCHEDULED`; same-branch only for `BRANCH_ADMIN`) |
+| `PATCH` | `/api/v1/interviews/{interviewId}/feedback` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Submit or update structured evaluation feedback and score (same-branch only for `BRANCH_ADMIN`) |
+| `DELETE` | `/api/v1/interviews/{interviewId}` | `SUPER_ADMIN` | Delete an interview record (`SUPER_ADMIN` only; `403` for `BRANCH_ADMIN`) |
 | `POST` | `/api/v1/interviews/company` | `COMPANY` | Schedule an interview for an applicant belonging to an owned drive (`201 Created`) |
 | `GET` | `/api/v1/interviews/company` | `COMPANY` | List interviews scoped to the authenticated company's drives with filters (`applicationId`, `driveId`, `status`, `interviewType`, `interviewMode`, `scheduledFrom`, `scheduledTo`, `search`) |
 | `GET` | `/api/v1/interviews/company/{interviewId}` | `COMPANY` | View details of an owned interview (`403` for other companies) |
@@ -961,20 +963,21 @@ Rejection example:
 | Method | Endpoint | Required Role | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/offers` | `SUPER_ADMIN` | Create a `DRAFT` offer for a `SELECTED` application (`201 Created`) |
-| `GET` | `/api/v1/offers` | `SUPER_ADMIN` | Filter (`studentId`, `companyId`, `driveId`, `status`, `employmentType`, `minCtcLpa`, `maxCtcLpa`, `releaseFrom`, `releaseTo`, `expiryFrom`, `expiryTo`, `search`) and paginate offers |
-| `GET` | `/api/v1/offers/{offerId}` | `SUPER_ADMIN` | View offer details |
-| `PUT` | `/api/v1/offers/{offerId}` | `SUPER_ADMIN` | Update a `DRAFT` offer |
-| `PATCH` | `/api/v1/offers/{offerId}/release` | `SUPER_ADMIN` | Release a `DRAFT` offer (`PENDING`) |
-| `PATCH` | `/api/v1/offers/{offerId}/withdraw` | `SUPER_ADMIN` | Withdraw a `DRAFT` or `PENDING` offer (`WITHDRAWN`) |
-| `DELETE` | `/api/v1/offers/{offerId}` | `SUPER_ADMIN` | Delete a `DRAFT` offer and remove its stored PDF offer letter |
-| `POST` | `/api/v1/offers/{offerId}/letter` | `SUPER_ADMIN` | Upload/replace offer-letter PDF (`multipart/form-data`, part `file`) |
-| `GET` | `/api/v1/offers/{offerId}/letter` | `SUPER_ADMIN` | Download offer-letter PDF |
+| `GET` | `/api/v1/offers` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Filter (`studentId`, `companyId`, `driveId`, `status`, `employmentType`, `minCtcLpa`, `maxCtcLpa`, `releaseFrom`, `releaseTo`, `expiryFrom`, `expiryTo`, `search`, `branch`) and paginate offers (read-only & branch-scoped for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/offers/{offerId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | View offer details (read-only & same-branch only for `BRANCH_ADMIN`) |
+| `PUT` | `/api/v1/offers/{offerId}` | `SUPER_ADMIN` | Update a `DRAFT` offer (`SUPER_ADMIN` only) |
+| `PATCH` | `/api/v1/offers/{offerId}/release` | `SUPER_ADMIN` | Release a `DRAFT` offer (`PENDING`; `SUPER_ADMIN` only) |
+| `PATCH` | `/api/v1/offers/{offerId}/withdraw` | `SUPER_ADMIN` | Withdraw a `DRAFT` or `PENDING` offer (`WITHDRAWN`; `SUPER_ADMIN` only) |
+| `DELETE` | `/api/v1/offers/{offerId}` | `SUPER_ADMIN` | Delete a `DRAFT` offer and remove its stored PDF offer letter (`SUPER_ADMIN` only) |
+| `POST` | `/api/v1/offers/{offerId}/letter` | `SUPER_ADMIN` | Upload/replace offer-letter PDF (`multipart/form-data`, part `file`; `SUPER_ADMIN` only) |
+| `GET` | `/api/v1/offers/{offerId}/letter` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Download offer-letter PDF (`application/pdf`; read-only & same-branch only for `BRANCH_ADMIN`) |
 | `POST` | `/api/v1/offers/company` | `COMPANY` | Create a `DRAFT` offer for a `SELECTED` applicant on an owned drive (`201 Created`) |
 | `GET` | `/api/v1/offers/company` | `COMPANY` | Filter (`driveId`, `status`, `employmentType`, `minCtcLpa`, `maxCtcLpa`, `releaseFrom`, `releaseTo`, `expiryFrom`, `expiryTo`, `search`) and paginate own company offers |
 | `GET` | `/api/v1/offers/company/{offerId}` | `COMPANY` | View details of an owned offer (`403` for other companies) |
 | `PUT` | `/api/v1/offers/company/{offerId}` | `COMPANY` | Update an owned `DRAFT` offer |
 | `PATCH` | `/api/v1/offers/company/{offerId}/release` | `COMPANY` | Release an owned `DRAFT` offer (`PENDING`) |
 | `PATCH` | `/api/v1/offers/company/{offerId}/withdraw` | `COMPANY` | Withdraw an owned `DRAFT` or `PENDING` offer |
+| `DELETE` | `/api/v1/offers/company/{offerId}` | `COMPANY` | Delete an owned `DRAFT` offer and remove its stored PDF offer letter |
 | `POST` | `/api/v1/offers/company/{offerId}/letter` | `COMPANY` | Upload/replace offer-letter PDF for an owned `DRAFT`/`PENDING` offer |
 | `GET` | `/api/v1/offers/company/{offerId}/letter` | `COMPANY` | Download offer-letter PDF for an owned offer |
 | `GET` | `/api/v1/offers/me` | `STUDENT` | View own released offers (`DRAFT` excluded) |
@@ -1014,6 +1017,7 @@ Rejection example:
 - `PENDING` offers automatically transition to `EXPIRED` via a scheduled job (`app.offer.expiry-check-interval-ms`, default `60000` ms) once `now >= offerExpiryDate`.
 - Reads and status filters evaluate `offer.effectiveStatus(now)` so overdue `PENDING` offers immediately report `EXPIRED` even before the scheduler runs, while `DRAFT`, `ACCEPTED`, `REJECTED`, and `WITHDRAWN` offers are never expired.
 - Accepting an offer updates `Student.placementStatus` to `PLACED` under a pessimistic row lock; `PLACED` students remain able to view historical applications, interviews, and offers, while new applications, drive eligibility checks, interviews, and new offers are rejected (`400 Bad Request`).
+- **Draft Offer Deletion (`DELETE /api/v1/offers/company/{offerId}`)**: Authenticated `COMPANY` users may hard-delete only their own `DRAFT` offers (`200 OK`); released, terminal, or expired offers return `400 Bad Request`, offers owned by another company return `403 Forbidden`, and any linked PDF offer letter is removed from disk after transaction commit.
 
 ---
 
@@ -1030,15 +1034,19 @@ Rejection example:
 | `PATCH` | `/api/v1/notifications/read-all` | `SUPER_ADMIN`, `BRANCH_ADMIN`, `STUDENT`, `COMPANY` | Bulk mark all unread notifications for the authenticated user as read |
 | `DELETE` | `/api/v1/notifications/{notificationId}` | `SUPER_ADMIN`, `BRANCH_ADMIN`, `STUDENT`, `COMPANY` | Delete an owned notification (`403` for other users) |
 | `DELETE` | `/api/v1/notifications/read` | `SUPER_ADMIN`, `BRANCH_ADMIN`, `STUDENT`, `COMPANY` | Bulk delete all read notifications belonging to the authenticated user |
-| `POST` | `/api/v1/notifications/admin/announcements` | `SUPER_ADMIN` | Broadcast an announcement to selected `recipientRoles` and/or `recipientUserIds` (`201 Created`) |
-| `GET` | `/api/v1/notifications/admin` | `SUPER_ADMIN` | System-wide notification audit view with filters (`recipientUserId`, `recipientRole`, `notificationType`, `isRead`, `dateFrom`, `dateTo`, `search`) |
-| `GET` | `/api/v1/notifications/admin/announcements` | `SUPER_ADMIN` | Paginated history of sent announcements |
+| `POST` | `/api/v1/notifications/admin/announcements` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Broadcast an announcement (`201 Created`; `BRANCH_ADMIN` is restricted to `STUDENT` / `BRANCH_ADMIN` recipients within their assigned branch) |
+| `PUT` | `/api/v1/notifications/admin/announcements/{announcementId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Update an announcement (`BRANCH_ADMIN` limited to own assigned-branch announcements) |
+| `DELETE` | `/api/v1/notifications/admin/announcements/{announcementId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Delete an announcement (`BRANCH_ADMIN` limited to own assigned-branch announcements) |
+| `GET` | `/api/v1/notifications/admin` | `SUPER_ADMIN` | System-wide notification audit view with filters (`recipientUserId`, `recipientRole`, `notificationType`, `isRead`, `dateFrom`, `dateTo`, `search`; `SUPER_ADMIN` only) |
+| `GET` | `/api/v1/notifications/admin/announcements` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Paginated history of sent announcements (scoped to own/branch announcements for `BRANCH_ADMIN`) |
 
-### Notification Types (`NotificationType`)
-- Application events: `APPLICATION_SUBMITTED`, `APPLICATION_UNDER_REVIEW`, `APPLICATION_SHORTLISTED`, `APPLICATION_REJECTED`, `APPLICATION_SELECTED`, `APPLICATION_WITHDRAWN`
-- Interview events: `INTERVIEW_SCHEDULED`, `INTERVIEW_RESCHEDULED`, `INTERVIEW_CANCELLED`, `INTERVIEW_COMPLETED`
+### Notification Types (`NotificationType`) & Lifecycle Events (`PT-017`)
+- Application events: `APPLICATION_SUBMITTED`, `APPLICATION_UNDER_REVIEW`, `APPLICATION_SHORTLISTED`, `APPLICATION_REJECTED`, `APPLICATION_SELECTED`, `APPLICATION_WITHDRAWN`, plus drive-cancellation `SYSTEM_NOTIFICATION` when active applications transition to `CANCELLED`
+- Interview events: `INTERVIEW_SCHEDULED`, `INTERVIEW_RESCHEDULED`, `INTERVIEW_CANCELLED`, `INTERVIEW_COMPLETED`, plus `SYSTEM_NOTIFICATION` for `NO_SHOW` and evaluation outcome updates
 - Offer events: `OFFER_RELEASED`, `OFFER_ACCEPTED`, `OFFER_REJECTED`, `OFFER_WITHDRAWN`, `OFFER_EXPIRED`
+- Placement drive events: `PLACEMENT_ANNOUNCEMENT` (drive opened for eligible students, company & branch admins) and `SYSTEM_NOTIFICATION` (drive closed manually/automatically or cancelled)
 - Announcements & system: `PLACEMENT_ANNOUNCEMENT`, `GENERAL_ANNOUNCEMENT`, `SYSTEM_NOTIFICATION`
+- **Branch-Scoped Delivery**: Admin notifications for student/application/interview/offer/drive events target `SUPER_ADMIN` globally and `BRANCH_ADMIN` users whose assigned `User.branch` matches the affected student's branch or drive's `eligibleBranches`.
 
 ### Example Payloads
 
@@ -1055,7 +1063,7 @@ Rejection example:
 ```
 
 ### Event Integration, Email Configuration & Security Rules
-- **Post-Commit Delivery**: `ApplicationService`, `InterviewService`, and `OfferService` publish immutable `PlacementNotificationEvent` objects inside their transactional methods; `PlacementNotificationListener` uses `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` + `NotificationService.recordEventNotifications(...)` (`Propagation.REQUIRES_NEW`) so rolled-back business operations never generate notifications, duplicate retries with the same `eventKey` are suppressed, and notification/email errors never break core recruitment transactions.
+- **Post-Commit Delivery**: `PlacementDriveService`, `ApplicationService`, `InterviewService`, and `OfferService` publish immutable `PlacementNotificationEvent` objects inside their transactional methods; `PlacementNotificationListener` uses `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` + `NotificationService.recordEventNotifications(...)` (`Propagation.REQUIRES_NEW`) so rolled-back business operations never generate notifications, duplicate retries with the same `eventKey` are suppressed, and notification/email errors never break core recruitment transactions.
 - **Email Configuration**: Disabled by default (`app.notification.email.enabled=false`). Configure `NOTIFICATION_EMAIL_ENABLED=true`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `NOTIFICATION_EMAIL_FROM`, `NOTIFICATION_EMAIL_FROM_NAME`, and `NOTIFICATION_FRONTEND_BASE_URL` via environment variables. Emails are dispatched asynchronously on `notificationTaskExecutor` strictly after commit and skip safely if disabled or `spring.mail.host` is blank.
 - **Security & Privacy**: All endpoints derive identity strictly from `@AuthenticationPrincipal UserPrincipal` and load live Admin scope (`SUPER_ADMIN` vs `BRANCH_ADMIN`) from MySQL; admin endpoints enforce role and branch access rules; normal user APIs validate `notification.recipientUser.id == principal.id`; `actionUrl` accepts only safe relative `/` paths or `http(s)://` URLs; confidential internal remarks/feedback are omitted from notification messages.
 
@@ -1072,9 +1080,9 @@ Rejection example:
 | `GET` | `/api/v1/dashboard/student` | `STUDENT` | Personal profile completion, own funnel stats, eligible open drive count, and top-5 safe recent lists |
 | `GET` | `/api/v1/dashboard/company` | `COMPANY` | Own company info, owned drives, applicant funnel, upcoming/overdue/completed/no-show interviews, released vs draft offers, and hiring rates |
 
-### Advanced Analytics Endpoints (`/api/v1/analytics` — `SUPER_ADMIN` only)
+### Advanced Analytics Endpoints (`/api/v1/analytics` — `SUPER_ADMIN` global / `BRANCH_ADMIN` assigned-branch only)
 
-All analytics endpoints validate and accept optional filters: `graduationYear`, `branch`, `companyId`, `driveId`, `dateFrom` (`ISO DATE_TIME`), `dateTo` (`ISO DATE_TIME`).
+All analytics endpoints validate and accept optional filters: `graduationYear`, `branch`, `companyId`, `driveId`, `dateFrom` (`ISO DATE_TIME`), `dateTo` (`ISO DATE_TIME`). For `BRANCH_ADMIN`, `branch` is forced to their database-assigned branch and explicit cross-branch requests return `403 Forbidden`.
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
@@ -1105,14 +1113,14 @@ All analytics endpoints validate and accept optional filters: `graduationYear`, 
 
 | Method | Endpoint | Required Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/attendance` | `SUPER_ADMIN` | Mark attendance (`PRESENT`/`ABSENT`) for one application (`201 Created`, `409` on duplicate) |
-| `POST` | `/api/v1/attendance/bulk` | `SUPER_ADMIN` | All-or-nothing transactional bulk marking for applicants of a specified `driveId` (`201 Created`) |
-| `GET` | `/api/v1/attendance` | `SUPER_ADMIN` | Paginated admin filter query (`driveId`, `applicationId`, `studentId`, `status`, `dateFrom`, `dateTo`) |
-| `GET` | `/api/v1/attendance/{attendanceId}` | `SUPER_ADMIN` | Retrieve a single attendance record |
-| `PUT` | `/api/v1/attendance/{attendanceId}` | `SUPER_ADMIN` | Correct attendance status and remarks |
-| `DELETE` | `/api/v1/attendance/{attendanceId}` | `SUPER_ADMIN` | Remove an attendance record without altering the underlying application |
-| `GET` | `/api/v1/attendance/drives/{driveId}` | `SUPER_ADMIN` | Paginated attendance roster for a drive (`status` optional filter) |
-| `GET` | `/api/v1/attendance/drives/{driveId}/summary` | `SUPER_ADMIN` | Aggregate drive attendance summary (`totalApplicants`, `totalMarked`, `totalPresent`, `totalAbsent`, `unmarkedCount`, percentages) |
+| `POST` | `/api/v1/attendance` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Mark attendance (`PRESENT`/`ABSENT`) for one eligible application (`201 Created`, `409` on duplicate; same-branch only for `BRANCH_ADMIN`) |
+| `POST` | `/api/v1/attendance/bulk` | `SUPER_ADMIN`, `BRANCH_ADMIN` | All-or-nothing transactional bulk marking for eligible applicants of a specified `driveId` (`201 Created`; same-branch only for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/attendance` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Paginated admin filter query (`driveId`, `applicationId`, `studentId`, `status`, `dateFrom`, `dateTo`; branch-scoped for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/attendance/{attendanceId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Retrieve a single attendance record (same-branch only for `BRANCH_ADMIN`) |
+| `PUT` | `/api/v1/attendance/{attendanceId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Correct attendance status and remarks (same-branch only for `BRANCH_ADMIN`) |
+| `DELETE` | `/api/v1/attendance/{attendanceId}` | `SUPER_ADMIN` | Remove an attendance record without altering the underlying application (`SUPER_ADMIN` only; `403` for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/attendance/drives/{driveId}` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Paginated attendance roster for a drive (`status` optional filter; branch-scoped for `BRANCH_ADMIN`) |
+| `GET` | `/api/v1/attendance/drives/{driveId}/summary` | `SUPER_ADMIN`, `BRANCH_ADMIN` | Aggregate drive attendance summary (`totalApplicants`, `totalMarked`, `totalPresent`, `totalAbsent`, `unmarkedCount`, percentages; branch-scoped for `BRANCH_ADMIN`) |
 | `GET` | `/api/v1/attendance/me` | `STUDENT` | Paginated placement drive attendance history for the authenticated student (`remarks` omitted) |
 | `GET` | `/api/v1/attendance/me/summary` | `STUDENT` | Aggregate appearance statistics for the authenticated student |
 

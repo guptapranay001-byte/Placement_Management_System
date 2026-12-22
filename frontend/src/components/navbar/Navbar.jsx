@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Check, CheckCheck, LogOut, ArrowRight, Menu } from 'lucide-react';
+import { Bell, Check, CheckCheck, LogOut, MonitorOff, ArrowRight, Menu } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useNotifications } from '../../context/NotificationContext';
@@ -8,16 +8,18 @@ import { notificationService } from '../../services/notificationService';
 import {
   formatRelativeTime,
   getNotificationCenterPath,
+  resolveNotificationAction,
 } from '../../features/notification/notificationUtils';
 import { NotificationTypeIcon } from '../../features/notification/NotificationTypeBadge';
 
 export function Navbar({ onMenuToggle }) {
-  const { user, logout } = useAuth();
+  const { user, logout, logoutAll } = useAuth();
   const navigate = useNavigate();
   const notifContext = useNotifications();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
   const dropdownRef = useRef(null);
 
   const unreadCount = notifContext?.unreadCount ?? 0;
@@ -88,27 +90,38 @@ export function Navbar({ onMenuToggle }) {
       }
     }
     setDropdownOpen(false);
-    if (note.actionUrl) {
-      if (
-        note.actionUrl.startsWith('http://') ||
-        note.actionUrl.startsWith('https://')
-      ) {
-        window.open(note.actionUrl, '_blank', 'noopener,noreferrer');
-        return;
-      }
-      if (note.actionUrl.startsWith('/')) {
-        navigate(note.actionUrl);
-        return;
-      }
+    const { externalUrl, internalPath } = resolveNotificationAction(
+      note.actionUrl,
+      user?.role
+    );
+    if (externalUrl) {
+      window.open(externalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (internalPath) {
+      navigate(internalPath);
+      return;
     }
     navigate(centerPath);
   };
 
-  const handleLogout = async () => {
+  const executeSignOut = async (signOutFn) => {
+    if (loggingOut) return;
+    setLoggingOut(true);
     const currentRole = user?.role;
-    await logout();
-    navigate(getLoginRouteForRole(currentRole), { replace: true });
+    try {
+      await signOutFn();
+    } catch {
+      // Safe fallback; AuthContext also clears session state.
+    } finally {
+      setLoggingOut(false);
+      navigate(getLoginRouteForRole(currentRole), { replace: true });
+    }
   };
+
+  const handleLogout = () => executeSignOut(logout);
+
+  const handleLogoutAll = () => executeSignOut(logoutAll);
 
   return (
     <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 sm:px-6">
@@ -277,9 +290,21 @@ export function Navbar({ onMenuToggle }) {
         )}
         <button
           type="button"
+          disabled={loggingOut}
+          onClick={handleLogoutAll}
+          aria-label="Sign out all devices"
+          title="Sign out all devices"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 sm:px-3"
+        >
+          <MonitorOff className="h-4 w-4" />
+          <span className="hidden md:inline">Sign out all devices</span>
+        </button>
+        <button
+          type="button"
+          disabled={loggingOut}
           onClick={handleLogout}
           aria-label="Logout"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 sm:px-3"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 sm:px-3"
         >
           <LogOut className="h-4 w-4" />
           <span className="hidden sm:inline">Logout</span>

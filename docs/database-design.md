@@ -9,7 +9,7 @@
 | `company` | `companies` | Company profile (industry, size, location, contacts, logo), embedded recruiter contact details, and Admin verification workflow |
 | `placement` | `placement_drives`, `placement_drive_eligible_branches`, `placement_drive_graduation_years`, `placement_drive_required_skills` | Recruitment opportunities for verified companies, CTC/stipend, CGPA/backlog/branch/year/skill eligibility criteria, application windows, and lifecycle status |
 | `resume` | `resumes` | Versioned PDF resume metadata, randomized storage key/filename, file size, active version flag, and upload timestamps (PDF binaries stored outside public web roots) |
-| `application` | `applications` *(Phase 6)* | Drive applications (`APPLIED`, `UNDER_REVIEW`, `SHORTLISTED`, `REJECTED`, `SELECTED`, `WITHDRAWN`), unique `(student_id, drive_id)` constraint, active resume link, reviewer remarks, rejection reason, and withdrawal timestamps |
+| `application` | `applications` *(Phase 6, PT-016)* | Drive applications (`APPLIED`, `UNDER_REVIEW`, `SHORTLISTED`, `REJECTED`, `SELECTED`, `WITHDRAWN`, `CANCELLED`), unique `(student_id, drive_id)` constraint, active resume link, reviewer remarks, rejection reason, and withdrawal timestamps |
 | `offer` | `offers` *(Phase 8)* | Job offers linked uniquely per selected application, compensation breakdown, release/expiry/joining dates, private PDF offer-letter metadata (`offer_letter_storage_key`), status lifecycle, and acceptance timestamps |
 | `attendance` | `attendance` *(Phase 11)* | Applicant placement drive attendance (`PRESENT`/`ABSENT`), unique `application_id` constraint, optional admin remarks, and authenticated `marked_by_user_id` audit trail |
 | `interview` | `interviews` *(Phase 7)* | Interview rounds (`ONLINE`/`OFFLINE`), schedules, interviewer contact, status lifecycle, internal remarks, and embedded structured evaluation feedback |
@@ -20,8 +20,9 @@
 
 ## Schema Management & Migrations
 
-- Default runtime configuration (`application.properties`) sets `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}`.
-- Schema and index updates must be authored and reviewed as versioned SQL scripts in [`database/migrations/`](../database/migrations) rather than applied automatically by Hibernate (`ddl-auto=update`).
+- Default runtime configuration (`application.properties`) sets `spring.jpa.hibernate.ddl-auto=${JPA_DDL_AUTO:validate}`; `application-test.properties` retains `create-drop` strictly for isolated in-memory H2 tests.
+- Flyway and Liquibase are intentionally not used. Schema and index updates are authored and reviewed as versioned SQL scripts in [`database/migrations/`](../database/migrations) rather than applied automatically by Hibernate (`ddl-auto=update`).
+- See [`database/README.md`](../database/README.md) for script classifications (historical data-dependent Phase 1–3 scripts vs. reusable idempotent PT-014/PT-021 index migrations), fresh-database bootstrap steps, verification procedures, and the optional [`schema_migration_history.sql`](../database/schema_migration_history.sql) ledger pattern.
 - Referential integrity uses restrictive foreign keys across placement history (`students`, `companies`, `placement_drives`, `applications`, `interviews`, `offers`, `attendance`), with `ON DELETE SET NULL` reserved for `applications.resume_id -> resumes(id)`.
 
 ---
