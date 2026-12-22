@@ -68,7 +68,7 @@ public class RefreshTokenService {
         RefreshToken refreshToken = new RefreshToken();
         refreshToken.setUser(user);
         refreshToken.setTokenHash(TokenHashUtil.sha256Hex(rawToken));
-        refreshToken.setExpiryDate(Instant.now().plusMillis(jwtProperties.getRefreshTokenExpirationMs()));
+        refreshToken.setExpiryDate(Instant.now(clock).plusMillis(jwtProperties.getRefreshTokenExpirationMs()));
         refreshToken.setRevoked(false);
         refreshTokenRepository.save(refreshToken);
         return rawToken;
@@ -84,7 +84,7 @@ public class RefreshTokenService {
             throw new TokenRefreshException("Refresh token is required");
         }
 
-        RefreshToken existing = refreshTokenRepository.findByTokenHash(TokenHashUtil.sha256Hex(rawRefreshToken))
+        RefreshToken existing = refreshTokenRepository.findByTokenHashForUpdate(TokenHashUtil.sha256Hex(rawRefreshToken))
                 .orElseThrow(() -> new TokenRefreshException("Invalid refresh token"));
 
         User user = existing.getUser();
@@ -93,7 +93,7 @@ public class RefreshTokenService {
             throw new TokenRefreshException("Refresh token has been revoked. Please login again.");
         }
 
-        if (existing.getExpiryDate().isBefore(Instant.now())) {
+        if (existing.getExpiryDate().isBefore(Instant.now(clock))) {
             existing.setRevoked(true);
             refreshTokenRepository.save(existing);
             throw new TokenRefreshException("Refresh token has expired. Please login again.");
@@ -120,7 +120,7 @@ public class RefreshTokenService {
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
             return;
         }
-        refreshTokenRepository.findByTokenHash(TokenHashUtil.sha256Hex(rawRefreshToken))
+        refreshTokenRepository.findByTokenHashForUpdate(TokenHashUtil.sha256Hex(rawRefreshToken))
                 .ifPresent(token -> {
                     if (!token.isRevoked()) {
                         token.setRevoked(true);

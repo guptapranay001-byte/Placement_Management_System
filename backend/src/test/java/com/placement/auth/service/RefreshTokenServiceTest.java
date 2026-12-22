@@ -75,7 +75,7 @@ class RefreshTokenServiceTest {
         existing.setExpiryDate(Instant.now().plusSeconds(3600));
         existing.setRevoked(false);
 
-        when(refreshTokenRepository.findByTokenHash(existing.getTokenHash())).thenReturn(Optional.of(existing));
+        when(refreshTokenRepository.findByTokenHashForUpdate(existing.getTokenHash())).thenReturn(Optional.of(existing));
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
 
         RefreshTokenService.RotatedToken rotated = refreshTokenService.rotateToken(oldRaw);
@@ -96,7 +96,7 @@ class RefreshTokenServiceTest {
         existing.setExpiryDate(Instant.now().plusSeconds(3600));
         existing.setRevoked(true);
 
-        when(refreshTokenRepository.findByTokenHash(existing.getTokenHash())).thenReturn(Optional.of(existing));
+        when(refreshTokenRepository.findByTokenHashForUpdate(existing.getTokenHash())).thenReturn(Optional.of(existing));
 
         assertThatThrownBy(() -> refreshTokenService.rotateToken(reusedRaw))
                 .isInstanceOf(TokenRefreshException.class)
@@ -115,7 +115,7 @@ class RefreshTokenServiceTest {
         existing.setExpiryDate(Instant.now().minusSeconds(60));
         existing.setRevoked(false);
 
-        when(refreshTokenRepository.findByTokenHash(existing.getTokenHash())).thenReturn(Optional.of(existing));
+        when(refreshTokenRepository.findByTokenHashForUpdate(existing.getTokenHash())).thenReturn(Optional.of(existing));
 
         assertThatThrownBy(() -> refreshTokenService.rotateToken(expiredRaw))
                 .isInstanceOf(TokenRefreshException.class)
@@ -136,13 +136,48 @@ class RefreshTokenServiceTest {
         existing.setExpiryDate(Instant.now().plusSeconds(3600));
         existing.setRevoked(false);
 
-        when(refreshTokenRepository.findByTokenHash(existing.getTokenHash())).thenReturn(Optional.of(existing));
+        when(refreshTokenRepository.findByTokenHashForUpdate(existing.getTokenHash())).thenReturn(Optional.of(existing));
 
         assertThatThrownBy(() -> refreshTokenService.rotateToken(raw))
                 .isInstanceOf(TokenRefreshException.class)
                 .hasMessageContaining("not verified");
 
         verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void issueToken_andRotateToken_useInjectedClockForExpiryAndValidation() {
+        JwtProperties props = new JwtProperties();
+        props.setSecret("dGVzdC1zZWNyZXQ=");
+        props.setRefreshTokenExpirationMs(60_000L);
+        Instant fixedNow = Instant.parse("2026-12-21T17:30:00Z");
+        Clock fixedClock = Clock.fixed(fixedNow, ZoneOffset.UTC);
+
+        RefreshTokenService fixedService = new RefreshTokenService(
+                refreshTokenRepository, props, null, fixedClock
+        );
+        when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        fixedService.issueToken(user);
+
+        ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository).save(captor.capture());
+        assertThat(captor.getValue().getExpiryDate()).isEqualTo(fixedNow.plusMillis(60_000L));
+
+        String rawAtBoundary = "boundary-token";
+        RefreshToken expiredByClock = new RefreshToken();
+        expiredByClock.setId(5L);
+        expiredByClock.setUser(user);
+        expiredByClock.setTokenHash(TokenHashUtil.sha256Hex(rawAtBoundary));
+        expiredByClock.setExpiryDate(fixedNow.minusMillis(1));
+        expiredByClock.setRevoked(false);
+        when(refreshTokenRepository.findByTokenHashForUpdate(expiredByClock.getTokenHash()))
+                .thenReturn(Optional.of(expiredByClock));
+
+        assertThatThrownBy(() -> fixedService.rotateToken(rawAtBoundary))
+                .isInstanceOf(TokenRefreshException.class)
+                .hasMessageContaining("expired");
+        assertThat(expiredByClock.isRevoked()).isTrue();
     }
 
     @Test

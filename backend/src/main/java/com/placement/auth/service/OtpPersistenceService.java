@@ -12,8 +12,10 @@ import com.placement.common.exception.BadRequestException;
 import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.TooManyRequestsException;
 import com.placement.common.util.EmailNormalizer;
+import com.placement.config.JwtProperties;
+import com.placement.config.OtpConfigurationValidator;
 import com.placement.config.OtpProperties;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,7 +40,6 @@ import java.util.Optional;
  * and constant-time verification under pessimistic row locks.
  */
 @Service
-@RequiredArgsConstructor
 public class OtpPersistenceService {
 
     private static final int SALT_BYTES = 16;
@@ -47,8 +48,33 @@ public class OtpPersistenceService {
     private final UserRepository userRepository;
     private final EmailVerificationOtpRepository otpRepository;
     private final OtpProperties otpProperties;
+    private final JwtProperties jwtProperties;
     private final Clock clock;
     private final SecureRandom secureRandom = new SecureRandom();
+
+    public OtpPersistenceService(
+            UserRepository userRepository,
+            EmailVerificationOtpRepository otpRepository,
+            OtpProperties otpProperties,
+            Clock clock
+    ) {
+        this(userRepository, otpRepository, otpProperties, null, clock);
+    }
+
+    @Autowired
+    public OtpPersistenceService(
+            UserRepository userRepository,
+            EmailVerificationOtpRepository otpRepository,
+            OtpProperties otpProperties,
+            JwtProperties jwtProperties,
+            Clock clock
+    ) {
+        this.userRepository = userRepository;
+        this.otpRepository = otpRepository;
+        this.otpProperties = otpProperties;
+        this.jwtProperties = jwtProperties;
+        this.clock = clock;
+    }
 
     @Transactional
     public IssuedOtpResult createPendingStudentAndIssueOtp(
@@ -60,13 +86,7 @@ public class OtpPersistenceService {
     ) {
         Optional<User> existingOpt = userRepository.findByEmailForUpdate(normalizedEmail);
         if (existingOpt.isPresent()) {
-            User existing = existingOpt.get();
-            if (existing.getRole() == UserRole.STUDENT && !existing.isEmailVerified()) {
-                throw new DuplicateResourceException(
-                        "An account with this email already exists and is pending email verification. Please resend the OTP to verify your account."
-                );
-            }
-            throw new DuplicateResourceException("An account with this email already exists");
+            return IssuedOtpResult.ineligible();
         }
 
         User user = new User();
@@ -84,7 +104,7 @@ public class OtpPersistenceService {
         try {
             savedUser = userRepository.saveAndFlush(user);
         } catch (DataIntegrityViolationException ex) {
-            throw new DuplicateResourceException("An account with this email already exists");
+            throw new DuplicateResourceException("Duplicate registration race");
         }
 
         Instant now = clock.instant();
@@ -206,19 +226,18 @@ public class OtpPersistenceService {
 
         User user = userRepository.findByEmailForUpdate(normalizedEmail)
                 .orElseThrow(() -> new BadRequestException(
-                        "No pending verification record found for this email. Please register first."
+                        "Invalid or expired verification OTP. Please check your code or request a new OTP."
                 ));
 
-        if (user.getRole() != UserRole.STUDENT) {
-            throw new BadRequestException("Email OTP verification applies only to student accounts.");
-        }
-        if (user.isEmailVerified()) {
-            throw new BadRequestException("This email address is already verified. Please sign in.");
+        if (user.getRole() != UserRole.STUDENT || user.isEmailVerified()) {
+            throw new BadRequestException(
+                    "Invalid or expired verification OTP. Please check your code or request a new OTP."
+            );
         }
 
         EmailVerificationOtp otpRecord = otpRepository.findByUserIdForUpdate(user.getId())
                 .orElseThrow(() -> new BadRequestException(
-                        "No verification OTP record found for this account. Please request a new OTP."
+                        "Invalid or expired verification OTP. Please check your code or request a new OTP."
                 ));
 
         if (!StringUtils.hasText(otpRecord.getOtpHash())
@@ -293,7 +312,10 @@ public class OtpPersistenceService {
     }
 
     String computeKeyedHash(User user, String saltHex, String rawOtp) {
-        String secret = otpProperties.getHashSecret();
+        String secret = OtpConfigurationValidator.resolveEffectiveHashSecret(
+                otpProperties.getHashSecret(),
+                jwtProperties != null ? jwtProperties.getSecret() : null
+        );
         if (!StringUtils.hasText(secret)) {
             throw new IllegalStateException("OTP hash secret must be configured");
         }

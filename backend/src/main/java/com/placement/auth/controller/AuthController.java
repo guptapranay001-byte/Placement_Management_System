@@ -6,6 +6,9 @@ import com.placement.auth.service.AuthService;
 import com.placement.common.response.ApiResponse;
 import com.placement.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -28,7 +31,16 @@ public class AuthController {
     private final AuthRateLimiterService authRateLimiterService;
 
     @PostMapping("/register")
+    @SecurityRequirements
     @Operation(summary = "Register a STUDENT or COMPANY account")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "Account registered successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed or institutional email policy violation"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Self-registration is restricted to STUDENT and COMPANY accounts"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "Email already registered"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "Registration rate limit exceeded"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "Verification email delivery failed")
+    })
     public ResponseEntity<ApiResponse<AuthResponse>> register(
             @Valid @RequestBody RegisterRequest request,
             HttpServletRequest httpRequest
@@ -36,26 +48,43 @@ public class AuthController {
         authRateLimiterService.checkRegister(httpRequest);
         AuthResponse response = authService.register(request);
         String message = response.isVerificationRequired()
-                ? "Account created. Please verify your institutional email using the 6-digit OTP sent to your email."
+                ? "If this email is eligible for registration, a 6-digit verification OTP has been sent to your email."
                 : "Account registered successfully";
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(message, response));
     }
 
     @PostMapping("/verify-email")
+    @SecurityRequirements
     @Operation(summary = "Verify a student account email address using a 6-digit OTP")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Email verified successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed or invalid/expired OTP"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "Maximum incorrect OTP verification attempts exceeded")
+    })
     public ResponseEntity<ApiResponse<EmailVerificationResponse>> verifyEmail(
-            @Valid @RequestBody VerifyEmailRequest request
+            @Valid @RequestBody VerifyEmailRequest request,
+            HttpServletRequest httpRequest
     ) {
+        authRateLimiterService.checkVerifyEmail(httpRequest);
         EmailVerificationResponse response = authService.verifyEmail(request);
         return ResponseEntity.ok(ApiResponse.ok("Email verified successfully. You can now sign in.", response));
     }
 
     @PostMapping("/resend-otp")
+    @SecurityRequirements
     @Operation(summary = "Resend a verification OTP for a pending student account")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "OTP resend processed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "OTP resend cooldown active or resend-window limit reached"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "Verification email delivery failed")
+    })
     public ResponseEntity<ApiResponse<ResendOtpResponse>> resendOtp(
-            @Valid @RequestBody ResendOtpRequest request
+            @Valid @RequestBody ResendOtpRequest request,
+            HttpServletRequest httpRequest
     ) {
+        authRateLimiterService.checkResendOtp(httpRequest);
         ResendOtpResponse response = authService.resendOtp(request);
         return ResponseEntity.ok(
                 ApiResponse.ok(
@@ -66,7 +95,15 @@ public class AuthController {
     }
 
     @PostMapping("/login")
+    @SecurityRequirements
     @Operation(summary = "Authenticate with email and password")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Login successful"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Invalid credentials"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Account disabled, unverified, or portal role mismatch"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "Login rate limit exceeded")
+    })
     public ResponseEntity<ApiResponse<AuthResponse>> login(
             @Valid @RequestBody LoginRequest request,
             HttpServletRequest httpRequest
@@ -77,7 +114,15 @@ public class AuthController {
     }
 
     @PostMapping("/refresh")
+    @SecurityRequirements
     @Operation(summary = "Rotate refresh token and issue a new JWT access token")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Access token refreshed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Invalid, expired, or revoked refresh token"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Account is disabled"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "Token refresh rate limit exceeded")
+    })
     public ResponseEntity<ApiResponse<AuthResponse>> refresh(
             @Valid @RequestBody RefreshTokenRequest request,
             HttpServletRequest httpRequest
@@ -88,21 +133,38 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
+    @SecurityRequirements
     @Operation(summary = "Revoke a single refresh token")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Logged out successfully"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Validation failed")
+    })
     public ResponseEntity<ApiResponse<Void>> logout(@Valid @RequestBody LogoutRequest request) {
         authService.logout(request);
         return ResponseEntity.ok(ApiResponse.ok("Logged out successfully", null));
     }
 
     @PostMapping("/logout-all")
+    @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "Revoke all active refresh tokens for the authenticated user")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Logged out from all active sessions"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized")
+    })
     public ResponseEntity<ApiResponse<Void>> logoutAll(@AuthenticationPrincipal UserPrincipal principal) {
         authService.logoutAll(principal.getId());
         return ResponseEntity.ok(ApiResponse.ok("Logged out from all active sessions", null));
     }
 
     @GetMapping("/me")
+    @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "Fetch current authenticated user details")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Authenticated user profile fetched"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "Account is disabled"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Authenticated user not found")
+    })
     public ResponseEntity<ApiResponse<UserSummaryResponse>> me(@AuthenticationPrincipal UserPrincipal principal) {
         UserSummaryResponse user = authService.getCurrentUser(principal.getId());
         return ResponseEntity.ok(ApiResponse.ok("Authenticated user profile fetched", user));

@@ -33,7 +33,10 @@ class AuthRateLimiterServiceTest {
         properties.setEnabled(true);
         properties.setTrustForwardedHeaders(false);
         properties.setLogin(new AuthRateLimitProperties.EndpointLimit(10, 60));
+        properties.setLoginIp(new AuthRateLimitProperties.EndpointLimit(30, 60));
         properties.setRegister(new AuthRateLimitProperties.EndpointLimit(5, 60));
+        properties.setVerifyEmail(new AuthRateLimitProperties.EndpointLimit(15, 60));
+        properties.setResendOtp(new AuthRateLimitProperties.EndpointLimit(5, 60));
         properties.setRefresh(new AuthRateLimitProperties.EndpointLimit(30, 60));
         rateLimiter = new AuthRateLimiterService(properties, clock);
     }
@@ -267,6 +270,96 @@ class AuthRateLimiterServiceTest {
         assertThatThrownBy(() -> rateLimiter.checkRegister(requestFrom("172.16.1.1")))
                 .isInstanceOf(TooManyRequestsException.class);
         assertThat(rateLimiter.trackedBucketCount()).isEqualTo(100);
+
+        // Once those buckets expire, capacity cleanup automatically reclaims them before rejecting new keys
+        clock.advanceSeconds(61);
+        rateLimiter.checkRegister(requestFrom("172.16.1.2"));
+        assertThat(rateLimiter.trackedBucketCount()).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentNewKeyFlooding_neverExceedsMaxTrackedKeysHardBound() throws Exception {
+        properties.setMaxTrackedKeys(100);
+        int totalThreads = 32;
+        int keysPerThread = 10;
+        ExecutorService executor = Executors.newFixedThreadPool(8);
+        CountDownLatch ready = new CountDownLatch(totalThreads);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger allowed = new AtomicInteger();
+        AtomicInteger rejected = new AtomicInteger();
+
+        for (int t = 0; t < totalThreads; t++) {
+            final int threadId = t;
+            executor.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    for (int k = 0; k < keysPerThread; k++) {
+                        try {
+                            rateLimiter.checkRegister(requestFrom("10.50." + threadId + "." + k));
+                            allowed.incrementAndGet();
+                        } catch (TooManyRequestsException ex) {
+                            rejected.incrementAndGet();
+                        }
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
+
+        ready.await(5, TimeUnit.SECONDS);
+        start.countDown();
+        executor.shutdown();
+        executor.awaitTermination(5, TimeUnit.SECONDS);
+
+        assertThat(rateLimiter.trackedBucketCount()).isLessThanOrEqualTo(100);
+        assertThat(allowed.get()).isEqualTo(100);
+        assertThat(rejected.get()).isEqualTo(totalThreads * keysPerThread - 100);
+    }
+
+    @Test
+    void login_changingEmailAddressesDoesNotBypassPerIpLimit() {
+        properties.setLoginIp(new AuthRateLimitProperties.EndpointLimit(12, 60));
+        MockHttpServletRequest attacker = requestFrom("198.51.100.77");
+
+        for (int i = 0; i < 12; i++) {
+            rateLimiter.checkLogin(attacker, "victim" + i + ".it27@jecrc.ac.in");
+        }
+
+        assertThatThrownBy(() -> rateLimiter.checkLogin(attacker, "victim999.it27@jecrc.ac.in"))
+                .isInstanceOf(TooManyRequestsException.class)
+                .hasMessageContaining("network address");
+
+        // Another IP remains unaffected and still enforces per-(IP, email) limit
+        MockHttpServletRequest legitimate = requestFrom("198.51.100.88");
+        for (int i = 0; i < 10; i++) {
+            rateLimiter.checkLogin(legitimate, "student.it27@jecrc.ac.in");
+        }
+        assertThatThrownBy(() -> rateLimiter.checkLogin(legitimate, "student.it27@jecrc.ac.in"))
+                .isInstanceOf(TooManyRequestsException.class);
+    }
+
+    @Test
+    void verifyEmailAndResendOtp_enforceIndependentIpLimits() {
+        MockHttpServletRequest req = requestFrom("192.0.2.55");
+
+        for (int i = 0; i < 15; i++) {
+            rateLimiter.checkVerifyEmail(req);
+        }
+        assertThatThrownBy(() -> rateLimiter.checkVerifyEmail(req))
+                .isInstanceOf(TooManyRequestsException.class);
+
+        for (int i = 0; i < 5; i++) {
+            rateLimiter.checkResendOtp(req);
+        }
+        assertThatThrownBy(() -> rateLimiter.checkResendOtp(req))
+                .isInstanceOf(TooManyRequestsException.class);
+
+        // Other IP continues working within limits
+        MockHttpServletRequest other = requestFrom("192.0.2.56");
+        rateLimiter.checkVerifyEmail(other);
+        rateLimiter.checkResendOtp(other);
     }
 
     private MockHttpServletRequest requestFrom(String remoteAddr) {

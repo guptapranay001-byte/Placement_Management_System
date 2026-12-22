@@ -121,10 +121,13 @@ class AuthServiceTest {
                 eq("$2a$10$encoded"),
                 eq(Institution.JECRC_FOUNDATION),
                 eq(DepartmentBranch.CSAI)
-        )).thenThrow(new DuplicateResourceException("An account with this email already exists"));
+        )).thenReturn(new OtpService.PendingRegistrationOutcome(null, java.time.Instant.now().plusSeconds(300)));
 
-        assertThatThrownBy(() -> authService.register(request))
-                .isInstanceOf(DuplicateResourceException.class);
+        AuthResponse response = authService.register(request);
+        assertThat(response.isVerificationRequired()).isTrue();
+        assertThat(response.getUser()).isNull();
+        assertThat(response.getAccessToken()).isNull();
+        assertThat(response.getRefreshToken()).isNull();
         verifyNoInteractions(jwtService, refreshTokenService);
     }
 
@@ -217,7 +220,7 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.register(request))
                 .isInstanceOf(DuplicateResourceException.class)
-                .hasMessage("An account with this email already exists");
+                .hasMessage("Unable to complete registration with the provided details.");
 
         verifyNoInteractions(jwtService, refreshTokenService, otpService);
     }
@@ -314,7 +317,7 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.register(request))
                 .isInstanceOf(DuplicateResourceException.class)
-                .hasMessage("An account with this email already exists");
+                .hasMessage("Unable to complete registration with the provided details.");
 
         verifyNoInteractions(jwtService, refreshTokenService, otpService);
     }
@@ -472,6 +475,12 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.login(studentOnAdminPortal))
                 .isInstanceOf(ForbiddenOperationException.class)
                 .hasMessageContaining("not authorized for this login portal");
+    }
+
+    @Test
+    void logoutAll_revokesAllUserRefreshTokens() {
+        authService.logoutAll(88L);
+        verify(refreshTokenService).revokeAllUserTokens(88L);
     }
 
     private void assertMismatchedRoleRejected(UserRole actualRole, UserRole expectedRole) {

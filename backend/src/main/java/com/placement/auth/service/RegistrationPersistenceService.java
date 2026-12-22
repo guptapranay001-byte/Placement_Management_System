@@ -24,7 +24,7 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class RegistrationPersistenceService {
 
-    static final String DUPLICATE_EMAIL_MESSAGE = "An account with this email already exists";
+    static final String DUPLICATE_EMAIL_MESSAGE = "Unable to complete registration with the provided details.";
 
     private final UserRepository userRepository;
     private final JwtService jwtService;

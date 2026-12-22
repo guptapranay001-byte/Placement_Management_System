@@ -242,6 +242,52 @@ class AuthModuleIntegrationTest {
         assertThat(refreshTokenRepository.count()).isZero();
     }
 
+    @Test
+    void logoutAll_revokesAllActiveRefreshTokensForUserAcrossSessionsOnly() throws Exception {
+        // Login twice for studentUser (two devices) + once for companyUser
+        var studentSession1 = loginAndReadData(studentUser.getEmail(), UserRole.STUDENT);
+        String studentAccess1 = studentSession1.path("accessToken").asText();
+        String studentRefresh1 = studentSession1.path("refreshToken").asText();
+        String studentRefresh2 = loginAndReadData(studentUser.getEmail(), UserRole.STUDENT).path("refreshToken").asText();
+        String companyRefresh = loginAndReadData(companyUser.getEmail(), UserRole.COMPANY).path("refreshToken").asText();
+
+        assertThat(refreshTokenRepository.count()).isEqualTo(3L);
+
+        mockMvc.perform(post("/api/v1/auth/logout-all")
+                        .header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + studentAccess1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        // Both student device refresh tokens are rejected with 401
+        for (String revokedRefresh : new String[]{studentRefresh1, studentRefresh2}) {
+            com.placement.auth.dto.RefreshTokenRequest refreshReq = new com.placement.auth.dto.RefreshTokenRequest();
+            refreshReq.setRefreshToken(revokedRefresh);
+            mockMvc.perform(post("/api/v1/auth/refresh")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(refreshReq)))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        // Other user's refresh token remains active and rotates cleanly
+        com.placement.auth.dto.RefreshTokenRequest companyRefreshReq = new com.placement.auth.dto.RefreshTokenRequest();
+        companyRefreshReq.setRefreshToken(companyRefresh);
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(companyRefreshReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").isNotEmpty());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode loginAndReadData(String email, UserRole role) throws Exception {
+        LoginRequest req = buildLoginRequest(email, "Password@123", role);
+        var res = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString()).path("data");
+    }
+
     private User saveUser(String fullName, String email, UserRole role) {
         User u = new User();
         u.setFullName(fullName);

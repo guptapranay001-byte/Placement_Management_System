@@ -11,10 +11,14 @@ import { attendanceService } from '../../services/attendanceService';
 import { parseApiError } from '../../utils/apiError';
 import { fetchAllPages } from '../../utils/paginationUtils';
 import { StatusBadge } from '../../components/common/StatusBadge';
-import { formatDateTime } from '../placement/driveFormatters';
+import { formatDateTime, formatEnumLabel } from '../placement/driveFormatters';
 import {
   ATTENDANCE_STATUS_OPTIONS,
+  applyBulkStatusToEligibleRows,
   buildBulkAttendancePayload,
+  buildBulkAttendanceRows,
+  getIneligibleAttendanceReason,
+  isApplicationAttendanceEligible,
   validateMarkAttendanceForm,
 } from './attendanceUtils';
 
@@ -88,9 +92,32 @@ export function SingleAttendanceModal({
 
   if (!open) return null;
 
+  const selectedApplicant = driveId
+    ? applicants.find((app) => String(app.id) === String(applicationId))
+    : null;
+  const selectedApplicantIneligibleReason =
+    selectedApplicant && !isApplicationAttendanceEligible(selectedApplicant.status)
+      ? getIneligibleAttendanceReason(selectedApplicant.status)
+      : null;
+  const selectedApplicantAlreadyMarked =
+    Boolean(selectedApplicant) && markedIds.has(selectedApplicant.id);
+  const hasIneligibleApplicants = applicants.some(
+    (app) => !isApplicationAttendanceEligible(app.status)
+  );
+  const isSelectedBlocked =
+    Boolean(selectedApplicantIneligibleReason) || selectedApplicantAlreadyMarked;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLocalError('');
+    if (selectedApplicantAlreadyMarked) {
+      setLocalError('Attendance has already been marked for this applicant.');
+      return;
+    }
+    if (selectedApplicantIneligibleReason) {
+      setLocalError(selectedApplicantIneligibleReason);
+      return;
+    }
     const errs = validateMarkAttendanceForm({ applicationId, status, remarks });
     if (Object.keys(errs).length > 0) {
       setLocalError(Object.values(errs)[0]);
@@ -180,14 +207,26 @@ export function SingleAttendanceModal({
                 </option>
                 {applicants.map((app) => {
                   const marked = markedIds.has(app.id);
+                  const eligible = isApplicationAttendanceEligible(app.status);
                   return (
-                    <option key={app.id} value={app.id} disabled={marked}>
-                      {app.studentName} ({app.enrollmentNumber}) — App #{app.id}
-                      {marked ? ' [Already Marked]' : ''}
+                    <option key={app.id} value={app.id} disabled={marked || !eligible}>
+                      {app.studentName} ({app.enrollmentNumber}) —{' '}
+                      {formatEnumLabel(app.status)} — App #{app.id}
+                      {marked ? ' [Already Marked]' : !eligible ? ' [Ineligible]' : ''}
                     </option>
                   );
                 })}
               </select>
+              {hasIneligibleApplicants && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Applicants with WITHDRAWN, REJECTED, or CANCELLED applications are disabled because attendance cannot be marked for them.
+                </p>
+              )}
+              {selectedApplicantIneligibleReason && (
+                <p className="mt-1 text-xs text-amber-700">
+                  {selectedApplicantIneligibleReason}
+                </p>
+              )}
             </div>
           ) : (
             <div>
@@ -247,7 +286,7 @@ export function SingleAttendanceModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || isSelectedBlocked}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -301,25 +340,7 @@ export function BulkAttendanceModal({
           ),
         ]);
         if (!active) return;
-        const markedMap = new Map();
-        for (const rec of allAttendance) {
-          markedMap.set(rec.applicationId, rec);
-        }
-        const built = allApps.map((app) => {
-          const existing = markedMap.get(app.id);
-          return {
-            applicationId: app.id,
-            studentName: app.studentName,
-            enrollmentNumber: app.enrollmentNumber,
-            branch: app.branch,
-            alreadyMarked: Boolean(existing),
-            existingStatus: existing?.status || null,
-            selected: !existing,
-            status: 'PRESENT',
-            remarks: '',
-          };
-        });
-        setRows(built);
+        setRows(buildBulkAttendanceRows(allApps, allAttendance));
       } catch (err) {
         if (!active) return;
         setRosterError(parseApiError(err, 'Unable to load drive applicants').message);
@@ -344,15 +365,14 @@ export function BulkAttendanceModal({
 
   if (!open) return null;
 
-  const unmarkedCount = rows.filter((r) => !r.alreadyMarked).length;
-  const selectedCount = rows.filter((r) => r.selected && !r.alreadyMarked).length;
+  const eligibleUnmarkedCount = rows.filter((r) => !r.alreadyMarked && r.eligible).length;
+  const ineligibleUnmarkedCount = rows.filter((r) => !r.alreadyMarked && !r.eligible).length;
+  const selectedCount = rows.filter(
+    (r) => r.selected && !r.alreadyMarked && r.eligible
+  ).length;
 
   const setAllUnmarkedStatus = (targetStatus) => {
-    setRows((prev) =>
-      prev.map((row) =>
-        row.alreadyMarked ? row : { ...row, selected: true, status: targetStatus }
-      )
-    );
+    setRows((prev) => applyBulkStatusToEligibleRows(prev, targetStatus));
   };
 
   const handleSubmit = async (e) => {
@@ -364,7 +384,7 @@ export function BulkAttendanceModal({
     }
     const payload = buildBulkAttendancePayload(driveId, rows);
     if (payload.attendanceRecords.length === 0) {
-      setLocalError('Select at least one unmarked applicant to submit bulk attendance.');
+      setLocalError('Select at least one eligible unmarked applicant to submit bulk attendance.');
       return;
     }
     if (payload.attendanceRecords.length > 500) {
@@ -439,7 +459,7 @@ export function BulkAttendanceModal({
                 </select>
               </div>
 
-              {unmarkedCount > 0 && (
+              {eligibleUnmarkedCount > 0 && (
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -480,30 +500,35 @@ export function BulkAttendanceModal({
                     <tr>
                       <th className="px-3 py-2.5">Include</th>
                       <th className="px-3 py-2.5">Applicant</th>
-                      <th className="px-3 py-2.5">Status</th>
+                      <th className="px-3 py-2.5">Application Status</th>
+                      <th className="px-3 py-2.5">Attendance</th>
                       <th className="px-3 py-2.5">Remarks</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {rows.map((row) => (
+                    {rows.map((row) => {
+                      const rowDisabled = row.alreadyMarked || !row.eligible;
+                      return (
                       <tr
                         key={row.applicationId}
-                        className={row.alreadyMarked ? 'bg-slate-50/70 opacity-75' : ''}
+                        className={rowDisabled ? 'bg-slate-50/70 opacity-75' : ''}
                       >
                         <td className="px-3 py-2.5">
                           <input
                             type="checkbox"
-                            disabled={row.alreadyMarked}
-                            checked={row.selected}
-                            onChange={(e) =>
+                            disabled={rowDisabled}
+                            checked={Boolean(row.selected && !rowDisabled)}
+                            aria-label={`Include ${row.studentName || `Application ${row.applicationId}`}`}
+                            onChange={(e) => {
+                              if (rowDisabled) return;
                               setRows((prev) =>
                                 prev.map((r) =>
                                   r.applicationId === row.applicationId
                                     ? { ...r, selected: e.target.checked }
                                     : r
                                 )
-                              )
-                            }
+                              );
+                            }}
                           />
                         </td>
                         <td className="px-3 py-2.5">
@@ -513,10 +538,17 @@ export function BulkAttendanceModal({
                           </p>
                         </td>
                         <td className="px-3 py-2.5">
+                          <StatusBadge status={row.applicationStatus || 'UNKNOWN'} />
+                        </td>
+                        <td className="px-3 py-2.5">
                           {row.alreadyMarked ? (
                             <span className="inline-flex items-center gap-1">
                               <CheckCircle2 className="h-3.5 w-3.5 text-slate-500" />
                               Already {row.existingStatus}
+                            </span>
+                          ) : !row.eligible ? (
+                            <span className="inline-block text-[11px] font-medium text-amber-700">
+                              Ineligible — {row.ineligibleReason}
                             </span>
                           ) : (
                             <select
@@ -538,7 +570,7 @@ export function BulkAttendanceModal({
                           )}
                         </td>
                         <td className="px-3 py-2.5">
-                          {!row.alreadyMarked && (
+                          {!rowDisabled && (
                             <input
                               type="text"
                               maxLength={500}
@@ -558,7 +590,8 @@ export function BulkAttendanceModal({
                           )}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
                 </div>
@@ -568,7 +601,8 @@ export function BulkAttendanceModal({
 
           <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-4">
             <span className="text-xs text-slate-600">
-              {selectedCount} selected for marking ({unmarkedCount} unmarked of {rows.length})
+              {selectedCount} selected for marking ({eligibleUnmarkedCount} eligible unmarked of {rows.length}
+              {ineligibleUnmarkedCount > 0 ? `, ${ineligibleUnmarkedCount} ineligible` : ''})
             </span>
             <div className="flex gap-2">
               <button
@@ -728,7 +762,7 @@ export function EditAttendanceModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || isSelectedBlocked}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

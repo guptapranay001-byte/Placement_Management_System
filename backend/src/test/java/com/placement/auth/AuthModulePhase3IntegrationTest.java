@@ -158,8 +158,16 @@ class AuthModulePhase3IntegrationTest {
         mockMvc.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(duplicateReq)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("resend the OTP")));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.message").value("If this email is eligible for registration, a 6-digit verification OTP has been sent to your email."))
+                .andExpect(jsonPath("$.data.verificationRequired").value(true))
+                .andExpect(jsonPath("$.data.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+                .andExpect(jsonPath("$.data.user").doesNotExist());
+
+        // No duplicate user created and no extra OTP sent
+        assertThat(userRepository.count()).isEqualTo(1);
+        assertThat(mailSender.getSentCount()).isEqualTo(1);
 
         // Original password hash unchanged
         User stillOriginal = userRepository.findById(pendingUser.getId()).orElseThrow();

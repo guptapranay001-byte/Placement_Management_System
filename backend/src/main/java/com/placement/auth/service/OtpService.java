@@ -5,7 +5,7 @@ import com.placement.auth.dto.ResendOtpResponse;
 import com.placement.auth.entity.DepartmentBranch;
 import com.placement.auth.entity.Institution;
 import com.placement.auth.entity.User;
-import com.placement.common.exception.OtpDeliveryException;
+import com.placement.common.exception.DuplicateResourceException;
 import com.placement.config.OtpProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -31,13 +31,24 @@ public class OtpService {
             Institution institution,
             DepartmentBranch branch
     ) {
-        OtpPersistenceService.IssuedOtpResult issued = otpPersistenceService.createPendingStudentAndIssueOtp(
-                fullName,
-                normalizedEmail,
-                encodedPassword,
-                institution,
-                branch
-        );
+        OtpPersistenceService.IssuedOtpResult issued;
+        try {
+            issued = otpPersistenceService.createPendingStudentAndIssueOtp(
+                    fullName,
+                    normalizedEmail,
+                    encodedPassword,
+                    institution,
+                    branch
+            );
+        } catch (DuplicateResourceException ex) {
+            Instant fallbackExpiry = Instant.now().plusSeconds(otpProperties.getExpiryMinutes() * 60L);
+            return new PendingRegistrationOutcome(null, fallbackExpiry);
+        }
+
+        if (!issued.eligible()) {
+            Instant fallbackExpiry = Instant.now().plusSeconds(otpProperties.getExpiryMinutes() * 60L);
+            return new PendingRegistrationOutcome(null, fallbackExpiry);
+        }
 
         try {
             otpEmailService.sendVerificationOtp(issued.user(), issued.rawOtp());
@@ -64,7 +75,7 @@ public class OtpService {
 
         try {
             otpEmailService.sendVerificationOtp(prepared.user(), prepared.rawOtp());
-        } catch (OtpDeliveryException ex) {
+        } catch (RuntimeException ex) {
             otpPersistenceService.clearFailedDeliverySendState(
                     prepared.user().getId(),
                     prepared.sentAt(),

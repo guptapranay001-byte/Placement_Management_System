@@ -214,7 +214,7 @@ class AuthOtpDisabledRegistrationRollbackIntegrationTest {
                 conflictCount++;
                 String body = result.getResponse().getContentAsString();
                 assertThat(objectMapper.readTree(body).path("message").asText())
-                        .isEqualTo("An account with this email already exists");
+                        .isEqualTo("Unable to complete registration with the provided details.");
             }
         }
         pool.shutdown();

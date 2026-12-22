@@ -40,12 +40,18 @@ public class AuthRateLimiterService {
 
     private final ConcurrentHashMap<String, BucketState> buckets = new ConcurrentHashMap<>();
     private final AtomicInteger requestCounter = new AtomicInteger(0);
+    private final Object newKeyLock = new Object();
 
     public void checkLogin(HttpServletRequest request, String email) {
         if (!properties.isEnabled()) {
             return;
         }
         String clientIp = resolveClientIp(request);
+        enforceLimit(
+                "login-ip:" + clientIp,
+                properties.getLoginIp(),
+                "Too many login attempts from this network address. Please wait before trying again."
+        );
         String normalizedEmail = EmailNormalizer.normalize(email);
         String emailKey = StringUtils.hasText(normalizedEmail) ? normalizedEmail : "_";
         enforceLimit(
@@ -64,6 +70,30 @@ public class AuthRateLimiterService {
                 "register:" + clientIp,
                 properties.getRegister(),
                 "Too many registration attempts from this network address. Please wait before trying again."
+        );
+    }
+
+    public void checkVerifyEmail(HttpServletRequest request) {
+        if (!properties.isEnabled()) {
+            return;
+        }
+        String clientIp = resolveClientIp(request);
+        enforceLimit(
+                "verify-email:" + clientIp,
+                properties.getVerifyEmail(),
+                "Too many email verification attempts from this network address. Please wait before trying again."
+        );
+    }
+
+    public void checkResendOtp(HttpServletRequest request) {
+        if (!properties.isEnabled()) {
+            return;
+        }
+        String clientIp = resolveClientIp(request);
+        enforceLimit(
+                "resend-otp:" + clientIp,
+                properties.getResendOtp(),
+                "Too many OTP resend attempts from this network address. Please wait before trying again."
         );
     }
 
@@ -159,19 +189,11 @@ public class AuthRateLimiterService {
             cleanupStaleEntries();
         }
 
-        if (!buckets.containsKey(key) && buckets.size() >= properties.getMaxTrackedKeys()) {
-            cleanupStaleEntries();
-            if (!buckets.containsKey(key) && buckets.size() >= properties.getMaxTrackedKeys()) {
-                throw new TooManyRequestsException(errorMessage);
-            }
-        }
-
         Instant now = clock.instant();
         Instant cutoff = now.minusSeconds(limit.getWindowSeconds());
         boolean[] allowed = {false};
 
-        buckets.compute(key, (k, existing) -> {
-            BucketState bucket = existing != null ? existing : new BucketState(limit.getWindowSeconds());
+        BucketState updated = buckets.computeIfPresent(key, (k, bucket) -> {
             bucket.windowSeconds = limit.getWindowSeconds();
             pruneExpired(bucket.timestamps, cutoff);
             if (bucket.timestamps.size() < limit.getMaxAttempts()) {
@@ -180,6 +202,27 @@ public class AuthRateLimiterService {
             }
             return bucket;
         });
+
+        if (updated == null) {
+            synchronized (newKeyLock) {
+                if (!buckets.containsKey(key) && buckets.size() >= properties.getMaxTrackedKeys()) {
+                    cleanupStaleEntries();
+                    if (!buckets.containsKey(key) && buckets.size() >= properties.getMaxTrackedKeys()) {
+                        throw new TooManyRequestsException(errorMessage);
+                    }
+                }
+                buckets.compute(key, (k, existing) -> {
+                    BucketState bucket = existing != null ? existing : new BucketState(limit.getWindowSeconds());
+                    bucket.windowSeconds = limit.getWindowSeconds();
+                    pruneExpired(bucket.timestamps, cutoff);
+                    if (bucket.timestamps.size() < limit.getMaxAttempts()) {
+                        bucket.timestamps.addLast(now);
+                        allowed[0] = true;
+                    }
+                    return bucket;
+                });
+            }
+        }
 
         if (!allowed[0]) {
             throw new TooManyRequestsException(errorMessage);

@@ -24,6 +24,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -210,6 +212,34 @@ class AuthControllerWebMvcTest {
     }
 
     @Test
+    void login_returnsConsistentUnauthorizedResponseForDisabledAccountAndInvalidCredentials() throws Exception {
+        com.placement.auth.dto.LoginRequest req = new com.placement.auth.dto.LoginRequest();
+        req.setEmail("student.it27@jecrc.ac.in");
+        req.setPassword("WrongPass123!");
+        String payload = objectMapper.writeValueAsString(req);
+
+        when(authService.login(any(com.placement.auth.dto.LoginRequest.class)))
+                .thenThrow(new org.springframework.security.authentication.BadCredentialsException("Bad credentials"));
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.message").value("Invalid email or password"));
+
+        when(authService.login(any(com.placement.auth.dto.LoginRequest.class)))
+                .thenThrow(new org.springframework.security.authentication.DisabledException("User is disabled"));
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.message").value("Invalid email or password"));
+    }
+
+    @Test
     void registerEndpoint_returns403WhenAdminRoleAttempted() throws Exception {
         RegisterRequest adminRequest = new RegisterRequest();
         adminRequest.setFullName("Blocked Admin");
@@ -316,5 +346,35 @@ class AuthControllerWebMvcTest {
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "Content-Type"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:5174"));
+    }
+
+    @Test
+    void logoutAllEndpoint_requiresAuthenticationRevokesTokensAndPropagatesServiceFailure() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/logout-all"))
+                .andExpect(status().isUnauthorized());
+
+        User user = new User();
+        user.setId(77L);
+        user.setFullName("Student Session");
+        user.setEmail("session@jecrc.ac.in");
+        user.setPassword("hashed");
+        user.setRole(UserRole.STUDENT);
+        user.setEnabled(true);
+        UserPrincipal principal = UserPrincipal.from(user);
+
+        when(jwtService.extractUsername("valid-token")).thenReturn("session@jecrc.ac.in");
+        when(customUserDetailsService.loadUserByUsername("session@jecrc.ac.in")).thenReturn(principal);
+        when(jwtService.isTokenValid("valid-token", principal)).thenReturn(true);
+
+        mockMvc.perform(post("/api/v1/auth/logout-all")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+        verify(authService).logoutAll(77L);
+
+        doThrow(new RuntimeException("Token store unavailable")).when(authService).logoutAll(77L);
+        mockMvc.perform(post("/api/v1/auth/logout-all")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+                .andExpect(status().isInternalServerError());
     }
 }

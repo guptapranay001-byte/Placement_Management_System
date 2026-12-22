@@ -35,7 +35,19 @@ public class AuthRateLimitProperties {
 
     @NotNull
     @Valid
+    private EndpointLimit loginIp = new EndpointLimit(30, 60);
+
+    @NotNull
+    @Valid
     private EndpointLimit register = new EndpointLimit(5, 60);
+
+    @NotNull
+    @Valid
+    private EndpointLimit verifyEmail = new EndpointLimit(15, 60);
+
+    @NotNull
+    @Valid
+    private EndpointLimit resendOtp = new EndpointLimit(5, 60);
 
     @NotNull
     @Valid

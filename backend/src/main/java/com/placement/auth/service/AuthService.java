@@ -66,7 +66,7 @@ public class AuthService {
             return AuthResponse.builder()
                     .verificationRequired(true)
                     .verificationExpiresAt(outcome.expiresAt())
-                    .user(UserSummaryResponse.from(outcome.user()))
+                    .user(outcome.user() != null ? UserSummaryResponse.from(outcome.user()) : null)
                     .build();
         }
 

@@ -10,9 +10,9 @@ import com.placement.auth.entity.UserRole;
 import com.placement.auth.repository.EmailVerificationOtpRepository;
 import com.placement.auth.repository.UserRepository;
 import com.placement.common.exception.BadRequestException;
-import com.placement.common.exception.DuplicateResourceException;
 import com.placement.common.exception.OtpDeliveryException;
 import com.placement.common.exception.TooManyRequestsException;
+import com.placement.config.JwtProperties;
 import com.placement.config.OtpProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -133,21 +133,21 @@ class OtpServiceTest {
     }
 
     @Test
-    void registerPendingStudentAndSendOtp_translatesConstraintViolationWithoutPersistingOtpOrSendingMail() {
+    void registerPendingStudentAndSendOtp_handlesConstraintViolationWithoutPersistingOtpOrSendingMail() {
         when(userRepository.findByEmailForUpdate("race.it27@jecrc.ac.in")).thenReturn(Optional.empty());
         when(userRepository.saveAndFlush(any(User.class)))
                 .thenThrow(new DataIntegrityViolationException("uk_users_email"));
 
-        assertThatThrownBy(() -> otpService.registerPendingStudentAndSendOtp(
+        OtpService.PendingRegistrationOutcome outcome = otpService.registerPendingStudentAndSendOtp(
                 "Race Student",
                 "race.it27@jecrc.ac.in",
                 "$2a$10$encoded",
                 Institution.JECRC_FOUNDATION,
                 DepartmentBranch.IT
-        ))
-                .isInstanceOf(DuplicateResourceException.class)
-                .hasMessage("An account with this email already exists");
+        );
 
+        assertThat(outcome.user()).isNull();
+        assertThat(outcome.expiresAt()).isNotNull();
         verifyNoInteractions(otpRepository, otpEmailService);
     }
 
@@ -173,10 +173,48 @@ class OtpServiceTest {
         assertThat(otpRecord.getExpiresAt()).isNull();
         assertThat(otpRecord.getVerifiedAt()).isEqualTo(clock.instant());
 
-        // Attempting reuse fails because account is already verified and hash is cleared
+        // Attempting reuse fails with normalized message (no account-verified enumeration)
         assertThatThrownBy(() -> otpService.verifyEmailOtp("ananya.ece27@jecrc.ac.in", "004219"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("already verified");
+                .hasMessage("Invalid or expired verification OTP. Please check your code or request a new OTP.");
+    }
+
+    @Test
+    void verifyOtp_returnsUniformMessageForUnknownNonStudentVerifiedAndMissingOtpStates() {
+        String expectedMessage = "Invalid or expired verification OTP. Please check your code or request a new OTP.";
+
+        // 1. Unknown email
+        when(userRepository.findByEmailForUpdate("unknown.it27@jecrc.ac.in")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> otpService.verifyEmailOtp("unknown.it27@jecrc.ac.in", "123456"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(expectedMessage);
+
+        // 2. Non-student account
+        User companyUser = new User();
+        companyUser.setId(50L);
+        companyUser.setEmail("hr@acme.com");
+        companyUser.setRole(UserRole.COMPANY);
+        companyUser.setEmailVerified(true);
+        when(userRepository.findByEmailForUpdate("hr@acme.com")).thenReturn(Optional.of(companyUser));
+        assertThatThrownBy(() -> otpService.verifyEmailOtp("hr@acme.com", "123456"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(expectedMessage);
+
+        // 3. Verified student
+        User verifiedStudent = pendingStudent(51L, "verified.it27@jecrc.ac.in", Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        verifiedStudent.setEmailVerified(true);
+        when(userRepository.findByEmailForUpdate("verified.it27@jecrc.ac.in")).thenReturn(Optional.of(verifiedStudent));
+        assertThatThrownBy(() -> otpService.verifyEmailOtp("verified.it27@jecrc.ac.in", "123456"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(expectedMessage);
+
+        // 4. Pending student with missing OTP record
+        User pendingNoOtp = pendingStudent(52L, "pending.it27@jecrc.ac.in", Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        when(userRepository.findByEmailForUpdate("pending.it27@jecrc.ac.in")).thenReturn(Optional.of(pendingNoOtp));
+        when(otpRepository.findByUserIdForUpdate(52L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> otpService.verifyEmailOtp("pending.it27@jecrc.ac.in", "123456"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(expectedMessage);
     }
 
     @Test
@@ -283,23 +321,49 @@ class OtpServiceTest {
     }
 
     @Test
-    void createPendingStudent_rejectsDuplicateUnverifiedStudentWithClearResendGuidance() {
+    void createPendingStudent_returnsGenericNonDisclosingOutcomeForDuplicateUnverifiedStudent() {
         User unverified = pendingStudent(20L, "pending.cse27@jecrc.ac.in", Institution.JECRC_FOUNDATION, DepartmentBranch.CSE);
         when(userRepository.findByEmailForUpdate("pending.cse27@jecrc.ac.in")).thenReturn(Optional.of(unverified));
 
-        assertThatThrownBy(() -> otpService.registerPendingStudentAndSendOtp(
+        OtpService.PendingRegistrationOutcome outcome = otpService.registerPendingStudentAndSendOtp(
                 "Changed Name",
                 "pending.cse27@jecrc.ac.in",
                 "newPasswordHash",
                 Institution.JECRC_FOUNDATION,
                 DepartmentBranch.CSE
-        ))
-                .isInstanceOf(DuplicateResourceException.class)
-                .hasMessageContaining("pending email verification")
-                .hasMessageContaining("resend the OTP");
+        );
 
+        assertThat(outcome.user()).isNull();
+        assertThat(outcome.expiresAt()).isNotNull();
         assertThat(unverified.getPassword()).isEqualTo("$2a$10$original");
         verifyNoInteractions(otpEmailService);
+    }
+
+    @Test
+    void computeKeyedHash_fallsBackToJwtSecretWhenOtpSecretIsBlank_andFailsWhenBothMissing() {
+        User student = pendingStudent(21L, "fallback.it27@jecrc.ac.in", Institution.JECRC_FOUNDATION, DepartmentBranch.IT);
+        JwtProperties jwtProps = new JwtProperties();
+        jwtProps.setSecret("jwt-fallback-secret-for-otp-hash-test-256-bits");
+
+        for (String blankOrMissing : new String[]{null, "", "   \t  "}) {
+            OtpProperties blankOtp = new OtpProperties();
+            blankOtp.setHashSecret(blankOrMissing);
+            OtpPersistenceService fallbackService = new OtpPersistenceService(
+                    userRepository, otpRepository, blankOtp, jwtProps, clock
+            );
+            assertThat(fallbackService.computeKeyedHash(student, "salt1234", "654321")).hasSize(64);
+        }
+
+        OtpProperties noSecretOtp = new OtpProperties();
+        noSecretOtp.setHashSecret("  ");
+        JwtProperties emptyJwt = new JwtProperties();
+        emptyJwt.setSecret("  ");
+        OtpPersistenceService unconfigured = new OtpPersistenceService(
+                userRepository, otpRepository, noSecretOtp, emptyJwt, clock
+        );
+        assertThatThrownBy(() -> unconfigured.computeKeyedHash(student, "salt1234", "654321"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("OTP hash secret must be configured");
     }
 
     private User pendingStudent(Long id, String email, Institution institution, DepartmentBranch branch) {

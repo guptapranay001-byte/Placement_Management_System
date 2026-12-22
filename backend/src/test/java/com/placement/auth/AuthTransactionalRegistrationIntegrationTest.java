@@ -214,7 +214,7 @@ class AuthTransactionalRegistrationIntegrationTest {
                 conflictCount++;
                 String body = result.getResponse().getContentAsString();
                 assertThat(objectMapper.readTree(body).path("message").asText())
-                        .isEqualTo("An account with this email already exists");
+                        .isEqualTo("Unable to complete registration with the provided details.");
             }
         }
         pool.shutdown();
@@ -255,24 +255,24 @@ class AuthTransactionalRegistrationIntegrationTest {
         }
         ready.countDown();
 
-        int createdCount = 0;
-        int conflictCount = 0;
+        int createdWithUserCount = 0;
+        int suppressedDuplicateCount = 0;
         for (Future<MvcResult> future : futures) {
             MvcResult result = future.get(15, TimeUnit.SECONDS);
-            int status = result.getResponse().getStatus();
-            if (status == 201) {
-                createdCount++;
-            } else if (status == 409) {
-                conflictCount++;
-                String message = objectMapper.readTree(result.getResponse().getContentAsString())
-                        .path("message").asText();
-                assertThat(message).isNotEqualTo("Request conflicts with existing data");
+            assertThat(result.getResponse().getStatus()).isEqualTo(201);
+            var root = objectMapper.readTree(result.getResponse().getContentAsString());
+            assertThat(root.path("data").path("verificationRequired").asBoolean()).isTrue();
+            assertThat(root.path("data").path("accessToken").isMissingNode() || root.path("data").path("accessToken").isNull()).isTrue();
+            if (root.path("data").hasNonNull("user")) {
+                createdWithUserCount++;
+            } else {
+                suppressedDuplicateCount++;
             }
         }
         pool.shutdown();
 
-        assertThat(createdCount).isEqualTo(1);
-        assertThat(conflictCount).isEqualTo(threads - 1);
+        assertThat(createdWithUserCount).isEqualTo(1);
+        assertThat(suppressedDuplicateCount).isEqualTo(threads - 1);
         assertThat(userRepository.count()).isEqualTo(1);
         assertThat(otpRepository.count()).isEqualTo(1);
         assertThat(refreshTokenRepository.count()).isZero();

@@ -2,9 +2,13 @@ package com.placement.auth.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.placement.auth.dto.AuthResponse;
+import com.placement.auth.dto.EmailVerificationResponse;
 import com.placement.auth.dto.LoginRequest;
 import com.placement.auth.dto.RefreshTokenRequest;
 import com.placement.auth.dto.RegisterRequest;
+import com.placement.auth.dto.ResendOtpRequest;
+import com.placement.auth.dto.ResendOtpResponse;
+import com.placement.auth.dto.VerifyEmailRequest;
 import com.placement.auth.entity.UserRole;
 import com.placement.auth.service.AuthRateLimiterService;
 import com.placement.auth.service.AuthService;
@@ -48,8 +52,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.auth.rate-limit.trust-forwarded-headers=false",
         "app.auth.rate-limit.login.max-attempts=10",
         "app.auth.rate-limit.login.window-seconds=60",
+        "app.auth.rate-limit.login-ip.max-attempts=12",
+        "app.auth.rate-limit.login-ip.window-seconds=60",
         "app.auth.rate-limit.register.max-attempts=5",
         "app.auth.rate-limit.register.window-seconds=60",
+        "app.auth.rate-limit.verify-email.max-attempts=15",
+        "app.auth.rate-limit.verify-email.window-seconds=60",
+        "app.auth.rate-limit.resend-otp.max-attempts=5",
+        "app.auth.rate-limit.resend-otp.window-seconds=60",
         "app.auth.rate-limit.refresh.max-attempts=30",
         "app.auth.rate-limit.refresh.window-seconds=60"
 })
@@ -171,6 +181,99 @@ class AuthRateLimitWebMvcTest {
         mockMvc.perform(post("/api/v1/auth/refresh")
                         .with(r -> {
                             r.setRemoteAddr("10.20.30.50");
+                            return r;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.status").value(429));
+    }
+
+    @Test
+    void login_rotatingEmailsFromSameIp_returns429AfterPerIpLimit() throws Exception {
+        when(authService.login(any())).thenThrow(new BadCredentialsException("Invalid email or password"));
+
+        for (int i = 0; i < 12; i++) {
+            LoginRequest req = new LoginRequest();
+            req.setEmail("user" + i + ".it27@jecrc.ac.in");
+            req.setPassword("WrongPass123!");
+            mockMvc.perform(post("/api/v1/auth/login")
+                            .with(r -> {
+                                r.setRemoteAddr("10.20.30.60");
+                                return r;
+                            })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        LoginRequest blocked = new LoginRequest();
+        blocked.setEmail("user999.it27@jecrc.ac.in");
+        blocked.setPassword("WrongPass123!");
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .with(r -> {
+                            r.setRemoteAddr("10.20.30.60");
+                            return r;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(blocked)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.status").value(429));
+    }
+
+    @Test
+    void verifyEmail_returns429AfterIpLimit() throws Exception {
+        when(authService.verifyEmail(any())).thenReturn(EmailVerificationResponse.builder().verified(true).build());
+
+        VerifyEmailRequest req = new VerifyEmailRequest();
+        req.setEmail("student.it27@jecrc.ac.in");
+        req.setOtp("123456");
+        String payload = objectMapper.writeValueAsString(req);
+
+        for (int i = 0; i < 15; i++) {
+            mockMvc.perform(post("/api/v1/auth/verify-email")
+                            .with(r -> {
+                                r.setRemoteAddr("10.20.30.70");
+                                return r;
+                            })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isOk());
+        }
+
+        mockMvc.perform(post("/api/v1/auth/verify-email")
+                        .with(r -> {
+                            r.setRemoteAddr("10.20.30.70");
+                            return r;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.status").value(429));
+    }
+
+    @Test
+    void resendOtp_returns429AfterIpLimit() throws Exception {
+        when(authService.resendOtp(any())).thenReturn(ResendOtpResponse.builder().sent(true).build());
+
+        ResendOtpRequest req = new ResendOtpRequest();
+        req.setEmail("student.it27@jecrc.ac.in");
+        String payload = objectMapper.writeValueAsString(req);
+
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(post("/api/v1/auth/resend-otp")
+                            .with(r -> {
+                                r.setRemoteAddr("10.20.30.80");
+                                return r;
+                            })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isOk());
+        }
+
+        mockMvc.perform(post("/api/v1/auth/resend-otp")
+                        .with(r -> {
+                            r.setRemoteAddr("10.20.30.80");
                             return r;
                         })
                         .contentType(MediaType.APPLICATION_JSON)
