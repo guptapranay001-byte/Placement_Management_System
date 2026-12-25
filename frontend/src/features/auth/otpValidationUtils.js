@@ -1,5 +1,14 @@
 export const OTP_LENGTH = 6;
 export const DEFAULT_RESEND_COOLDOWN_SECONDS = 60;
+export const GENERIC_OTP_SENT_MESSAGE =
+  'If an unverified student account exists for this email, a verification code has been sent. It expires in 5 minutes.';
+
+export function resolveInitialVerificationStep(locationState) {
+  if (locationState?.email && !locationState?.smtpPending && locationState?.notice) {
+    return 2;
+  }
+  return 1;
+}
 
 export function sanitizeOtpInput(rawValue) {
   return String(rawValue || '')
