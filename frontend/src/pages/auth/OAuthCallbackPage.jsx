@@ -11,34 +11,42 @@ export default function OAuthCallbackPage() {
   const navigate = useNavigate();
   const { completeOAuthSession } = useAuth();
   const handledRef = useRef(false);
+  const exchangePromiseRef = useRef(null);
+  const initialErrorRef = useRef('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (handledRef.current) {
-      return;
+    if (!handledRef.current) {
+      handledRef.current = true;
+
+      const { code, error: oauthError, message } = parseOAuthFragment(window.location.hash);
+
+      // Immediately strip sensitive single-use handoff code or error fragment from browser history.
+      if (window.location.hash) {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      }
+
+      if (oauthError) {
+        initialErrorRef.current = resolveOAuthErrorMessage(oauthError, message);
+      } else if (!code) {
+        initialErrorRef.current = 'Missing OAuth authorization code. Please sign in again.';
+      } else {
+        exchangePromiseRef.current = authService.exchangeOAuthCode(code);
+      }
     }
-    handledRef.current = true;
 
-    const { code, error: oauthError, message } = parseOAuthFragment(window.location.hash);
-
-    // Immediately strip sensitive single-use handoff code or error fragment from browser history.
-    if (window.location.hash) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    if (initialErrorRef.current) {
+      setError(initialErrorRef.current);
+      return undefined;
     }
 
-    if (oauthError) {
-      setError(resolveOAuthErrorMessage(oauthError, message));
-      return;
-    }
-
-    if (!code) {
-      setError('Missing OAuth authorization code. Please sign in again.');
-      return;
+    const exchangePromise = exchangePromiseRef.current;
+    if (!exchangePromise) {
+      return undefined;
     }
 
     let active = true;
-    authService
-      .exchangeOAuthCode(code)
+    exchangePromise
       .then((authData) => {
         if (!active) return;
         completeOAuthSession(authData);
