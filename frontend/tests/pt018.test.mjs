@@ -574,31 +574,44 @@ test('PT-018: AuthContext logoutAll and Navbar Sign out all devices clear sessio
 
       const navTree = Navbar({ onMenuToggle: () => {} });
       const html = renderToStaticMarkup(navTree);
-      assert.match(html, /aria-label="Sign out all devices"/);
-      assert.match(html, /Sign out all devices/);
 
-      // Locate Sign out all devices button handler from rendered React element tree
-      const findSignOutAllButton = (node) => {
+      // Locate button by aria-label from rendered React element tree
+      const findButtonByLabel = (node, label) => {
         if (!node || typeof node !== 'object') return null;
-        if (node.props?.['aria-label'] === 'Sign out all devices') return node;
+        if (node.props?.['aria-label'] === label) return node;
         const children = node.props?.children;
         if (Array.isArray(children)) {
           for (const child of children) {
-            const found = findSignOutAllButton(child);
+            const found = findButtonByLabel(child, label);
             if (found) return found;
           }
         } else if (children && typeof children === 'object') {
-          return findSignOutAllButton(children);
+          return findButtonByLabel(children, label);
         }
         return null;
       };
 
-      const signOutAllBtn = findSignOutAllButton(navTree);
-      assert.ok(signOutAllBtn, `Expected Sign out all devices button for ${role}`);
-      await signOutAllBtn.props.onClick();
+      const logoutBtn = findButtonByLabel(navTree, 'Logout');
+      assert.ok(logoutBtn, `Expected Logout button for ${role}`);
 
-      assert.equal(logoutAllCalled, 1);
-      assert.deepEqual(navCalls, [{ to: expectedLoginPath, opts: { replace: true } }]);
+      if (role === 'COMPANY') {
+        assert.match(html, /aria-label="Sign out all devices"/);
+        assert.match(html, /Sign out all devices/);
+
+        const signOutAllBtn = findButtonByLabel(navTree, 'Sign out all devices');
+        assert.ok(signOutAllBtn, `Expected Sign out all devices button for ${role}`);
+        await signOutAllBtn.props.onClick();
+
+        assert.equal(logoutAllCalled, 1);
+        assert.deepEqual(navCalls, [{ to: expectedLoginPath, opts: { replace: true } }]);
+      } else {
+        assert.doesNotMatch(html, /aria-label="Sign out all devices"/);
+        assert.doesNotMatch(html, /Sign out all devices/);
+        assert.equal(findButtonByLabel(navTree, 'Sign out all devices'), null);
+        await logoutBtn.props.onClick();
+        assert.equal(logoutAllCalled, 0);
+        assert.deepEqual(navCalls, [{ to: expectedLoginPath, opts: { replace: true } }]);
+      }
     }
   } finally {
     delete globalThis.__pt018AuthMock;
