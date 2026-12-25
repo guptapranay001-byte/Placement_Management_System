@@ -288,17 +288,19 @@ export function Navbar({ onMenuToggle }) {
             <p className="text-xs text-slate-500">{formatUserRoleLabel(user)}</p>
           </div>
         )}
-        <button
-          type="button"
-          disabled={loggingOut}
-          onClick={handleLogoutAll}
-          aria-label="Sign out all devices"
-          title="Sign out all devices"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 sm:px-3"
-        >
-          <MonitorOff className="h-4 w-4" />
-          <span className="hidden md:inline">Sign out all devices</span>
-        </button>
+        {user?.role === 'COMPANY' && (
+          <button
+            type="button"
+            disabled={loggingOut}
+            onClick={handleLogoutAll}
+            aria-label="Sign out all devices"
+            title="Sign out all devices"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 sm:px-3"
+          >
+            <MonitorOff className="h-4 w-4" />
+            <span className="hidden md:inline">Sign out all devices</span>
+          </button>
+        )}
         <button
           type="button"
           disabled={loggingOut}
