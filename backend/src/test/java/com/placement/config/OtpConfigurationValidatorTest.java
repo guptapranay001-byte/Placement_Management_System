@@ -16,6 +16,12 @@ class OtpConfigurationValidatorTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withInitializer(new ConfigDataApplicationContextInitializer())
+            .withPropertyValues(
+                    "MAIL_HOST=",
+                    "MAIL_USERNAME=",
+                    "AUTH_OTP_EMAIL_FROM=",
+                    "AUTH_OTP_SECRET="
+            )
             .withUserConfiguration(OtpConfigTestApp.class, OtpConfigurationValidator.class);
 
     @Configuration
