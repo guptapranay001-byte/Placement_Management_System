@@ -62,3 +62,11 @@ placement_management_*backup*.sql
 
 # IDE settings
 .idea/
+
+### Local Scratch, Clippings & Certificates ###
+material/
+*.textClipping
+*.pem
+*.key
+*.p12
+*.crt
