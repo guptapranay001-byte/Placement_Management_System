@@ -48,6 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.auth.google.enabled=true",
         "app.auth.google.client-id=test-client-id",
         "app.auth.google.client-secret=test-client-secret",
+        "server.forward-headers-strategy=framework",
         "spring.datasource.url=jdbc:h2:mem:phase7e_oauth_it;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
 })
 @AutoConfigureMockMvc
@@ -80,6 +81,23 @@ class Phase7eGoogleOAuthIntegrationTest {
         handoffCodeRepository.deleteAll();
         refreshTokenRepository.deleteAll();
         userRepository.deleteAll();
+    }
+
+    @Test
+    void authorizeBehindHttpsReverseProxy_setsSecureHttpOnlySameSiteStateCookie() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/v1/auth/oauth2/google/authorize")
+                        .param("portal", "STUDENT")
+                        .header("X-Forwarded-Proto", "https"))
+                .andExpect(status().isFound())
+                .andReturn();
+
+        List<String> setCookies = result.getResponse().getHeaders("Set-Cookie");
+        assertThat(setCookies).anySatisfy(header -> {
+            assertThat(header).contains(GoogleOAuthService.STATE_COOKIE_NAME + "=");
+            assertThat(header).contains("HttpOnly");
+            assertThat(header).contains("SameSite=Lax");
+            assertThat(header).contains("Secure");
+        });
     }
 
     @Test
