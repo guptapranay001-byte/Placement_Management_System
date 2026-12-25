@@ -109,3 +109,96 @@ npm --prefix frontend run dev
 ```
 - Frontend: `http://localhost:5173`
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
+
+## 6. Production Reverse Proxy & SPA Deployment (PROD-01 / PROD-02)
+
+### Reverse Proxy & Google OAuth Cookie Security (PROD-01)
+- `application-prod.properties` enables `server.forward-headers-strategy=framework` so Spring's `ForwardedHeaderFilter` honors `X-Forwarded-Proto: https` when TLS is terminated at a reverse proxy (e.g., Nginx or a cloud load balancer).
+- This ensures `request.isSecure()` evaluates to `true` and `GoogleOAuthService` sets the `Secure` attribute on the `pms_oauth_state` cookie (`HttpOnly; Secure; SameSite=Lax`) without weakening state, nonce, or PKCE protections.
+- **Required Reverse-Proxy Rules**:
+  1. Strip or overwrite any untrusted incoming `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Forwarded` headers from external clients.
+  2. Set `X-Forwarded-Proto $scheme` (which must be `https` in production) and `X-Forwarded-For $remote_addr` (or append safely at the edge).
+  3. Only allow backend `:8080` to be reached from the trusted proxy network/loopback; when running behind a trusted proxy, set `AUTH_RATE_LIMIT_TRUST_FORWARDED_HEADERS=true` and `AUTH_RATE_LIMIT_TRUSTED_PROXIES=<proxy-ip-or-cidr>` so `AuthRateLimiterService` keys on the real client IP.
+
+### Frontend Production Build & SPA Fallback (PROD-02)
+- Build the static bundle with the production API base URL (`https://<api-domain>/api/v1`):
+  ```bash
+  VITE_API_BASE_URL=https://<api-domain>/api/v1 npm --prefix frontend run build
+  ```
+- `VITE_API_BASE_URL` is a build-time public configuration value; never place backend secrets (`JWT_SECRET`, `AUTH_OTP_SECRET`, `MAIL_PASSWORD`, `GOOGLE_CLIENT_SECRET`, `DB_PASSWORD`) in `frontend/.env`.
+- **Required Web Server / Proxy Rules**:
+  - Proxy `/api/` requests directly to the Spring Boot backend (never rewrite `/api/*` to `index.html`).
+  - Serve static assets (`/assets/*`) directly.
+  - Fall back unknown client-side routes (e.g., `/student/verify-email`, `/auth/oauth2/callback`) to `/index.html`.
+- Example Nginx server block:
+  ```nginx
+  server {
+      listen 443 ssl http2;
+      server_name <frontend-domain>;
+
+      root /var/www/placetrack/dist;
+      index index.html;
+
+      location /api/ {
+          proxy_pass http://127.0.0.1:8080;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $remote_addr;
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_set_header Forwarded "";
+      }
+
+      location /assets/ {
+          try_files $uri =404;
+      }
+
+      location / {
+          try_files $uri $uri/ /index.html;
+      }
+  }
+  ```
+
+## 7. Containerized Deployment & CI/CD (PROD-03)
+
+### Container Architecture
+- **`backend/Dockerfile`:** Multi-stage Maven (`maven:3.9.9-eclipse-temurin-21-alpine`) → JRE 21 (`eclipse-temurin:21-jre-alpine`) image running as non-root user `placetrack` on port `8080` with `SPRING_PROFILES_ACTIVE=prod` and `JPA_DDL_AUTO=validate`. `backend/.env` is excluded via `.dockerignore`.
+- **`frontend/Dockerfile` + `frontend/nginx.conf`:** Multi-stage Node 22 (`node:22-alpine`) Vite build → `nginx:1.27-alpine` static server with `BrowserRouter` SPA fallback (`try_files $uri $uri/ /index.html;`) and `/api/` reverse proxying to `http://backend:8080`.
+- **`docker-compose.yml`:** Connects `mysql` (`8.4`), `backend`, and `frontend` on an internal bridge network (`placetrack_internal`). Neither MySQL (`3306`) nor backend (`8080`) is published publicly; only the `frontend` Nginx container binds to `127.0.0.1:${FRONTEND_PORT:-8081}:80` for an external TLS-terminating reverse proxy.
+
+### Build & Deployment Commands
+```bash
+# Build images individually (pass public frontend API URL at build time)
+docker build -t placetrack-backend ./backend
+docker build --build-arg VITE_API_BASE_URL=https://<your-domain>/api/v1 -t placetrack-frontend ./frontend
+
+# Validate Compose configuration without starting containers
+docker compose config
+```
+
+### Required Environment Variables (Supply via External Secret Manager / Env File)
+- **Database:** `MYSQL_DATABASE`, `DB_USERNAME` (non-root), `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`
+- **Security & Auth:** `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `AUTH_OTP_VERIFICATION_REQUIRED=true`, `AUTH_OTP_SECRET` (optional fallback to `JWT_SECRET`)
+- **SMTP:** `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `AUTH_OTP_EMAIL_FROM`
+- **Optional Google OAuth:** `GOOGLE_OAUTH_ENABLED`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `GOOGLE_OAUTH_FRONTEND_CALLBACK_URL`
+- **Frontend Build Args:** `VITE_API_BASE_URL` (e.g., `/api/v1` when proxied through Nginx, or `https://<api-domain>/api/v1`), `VITE_ENABLE_UNIVERSITY_EMAIL`
+
+### Persistent Volumes, Fresh Docker DB Init & Safe Upgrades
+- `mysql_data` persists MySQL data files across container restarts; `resume_storage` (`/app/storage/resumes`) and `offer_letter_storage` (`/app/storage/offer-letters`) remain separate persistent volumes owned by non-root `placetrack` inside the backend container.
+- **Fresh Docker MySQL Initialization:** On an empty `mysql_data` volume only, MySQL's official entrypoint executes `database/docker-init/01-init-docker-db.sh`, which validates `MYSQL_DATABASE` (defaulting to `placement_management_docker`) and applies `database/schema.sql` (mounted read-only at `/opt/placetrack/schema.sql`) targeting `${MYSQL_DATABASE}` without modifying `database/schema.sql`.
+- **Why Historical Migrations Are Excluded:** `database/schema.sql` already includes all Phase 1–7E tables, restrictive FKs, PT-014/PT-021 indexes, PT-016 `CANCELLED` status, and Google OAuth schema; historical Phase 1–3 reconciliation scripts expect legacy rows and must not run on a fresh DB.
+- **Volume Persistence & Recovery:** Initialization never runs automatically when `mysql_data` already exists. If an initial test bootstrap fails before completion, inspect `docker compose logs mysql`, fix the environment/config issue, and only for a failed disposable test volume reset with `docker compose down -v` before retrying. Never drop volumes holding real data.
+- **Initial Admin Bootstrap (Optional & Temporary):** `ADMIN_BOOTSTRAP_ENABLED` defaults to `false`. For a brand-new isolated Docker DB requiring an initial `SUPER_ADMIN`, set `ADMIN_BOOTSTRAP_ENABLED=true` along with runtime `ADMIN_BOOTSTRAP_FULL_NAME`, `ADMIN_BOOTSTRAP_EMAIL`, and `ADMIN_BOOTSTRAP_PASSWORD` for the first startup, verify the account was created, then immediately reset `ADMIN_BOOTSTRAP_ENABLED=false` and recreate/restart the container without bootstrap credentials.
+- Back up both MySQL (`mysqldump`) and the two file-storage volumes before upgrades; restore volumes with matching `placetrack` ownership when migrating hosts.
+- Because `JPA_DDL_AUTO=validate` is enforced and `mysql_data` is never auto-reset, apply any new SQL migrations from [`database/migrations/`](../database/migrations/) manually after taking a backup before rolling out updated backend containers.
+
+### Graceful Shutdown, Health Checks, Pool Sizing & Logging (PROD-04 – PROD-07)
+- **Graceful Shutdown (`PROD-05`):** `application-prod.properties` sets `server.shutdown=graceful` with `spring.lifecycle.timeout-per-shutdown-phase=30s`, paired with `stop_grace_period: 35s` in `docker-compose.yml` so in-flight requests finish cleanly on container stop/restart.
+- **Health Checks (`PROD-05`):** `backend` uses the existing public `GET /api/v1/health` endpoint (HTTP `200`, no Actuator exposure needed); `mysql` uses `mysqladmin ping`; `frontend` checks Nginx on `:80`.
+- **HikariCP Pool Sizing (`PROD-06`):** `application-prod.properties` configures `maximum-pool-size=${DB_POOL_MAX_SIZE:15}`, `minimum-idle=${DB_POOL_MIN_IDLE:5}`, and `connection-timeout=${DB_POOL_CONNECTION_TIMEOUT_MS:20000}`, keeping 2–4 scaled instances well within MySQL's default `max_connections=151` while leaving headroom for admin/backup connections.
+- **Logging & Retention (`PROD-07`):** Application logs write to container `stdout`/`stderr` at `INFO` (`WARN` for `org.springframework.web`) with `server.error.include-message=never` and `server.error.include-stacktrace=never`. `docker-compose.yml` caps local `json-file` logs (`max-size: 10m`, `max-file: 5`); attach an external log collector (e.g., Fluent Bit, Loki, or CloudWatch) for long-term retention.
+
+### GitHub Actions CI (`.github/workflows/ci.yml`)
+- Runs automatically on `pull_request` and `push` to `main`:
+  - `backend-ci`: Java 21 + `mvn -B -f backend/pom.xml test` (isolated H2/Mockito) + `mvn -B -f backend/pom.xml -DskipTests package`.
+  - `frontend-ci`: Node 22 + `npm --prefix frontend ci` + `node --test frontend/tests/*.test.mjs` + `npm --prefix frontend run build`.
+- Never touches production credentials, live MySQL, SMTP, Google OAuth, or auto-deployment.
