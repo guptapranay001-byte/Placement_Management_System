@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+target/
+storage/
+*.log
+*.sql
+*.pem
+*.key
+*.p12
+.DS_Store
